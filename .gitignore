@@ -40,6 +40,7 @@ application-local.yaml
 application-dev.yaml
 application-prod.yaml
 .env
+.env-prod
 
 # Devenv
 .devenv*
