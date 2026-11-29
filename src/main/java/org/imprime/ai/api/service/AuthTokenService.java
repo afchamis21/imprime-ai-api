@@ -13,6 +13,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.imprime.ai.api.config.AuthConfig;
 import org.imprime.ai.api.model.AuthToken;
 import org.imprime.ai.api.model.User;
+import org.imprime.ai.api.model.enums.UserRole;
 import org.imprime.ai.api.model.exception.InternalErrorException;
 import org.imprime.ai.api.model.exception.UnauthorizedException;
 import org.imprime.ai.api.repo.db.AuthTokenRepository;
@@ -22,13 +23,14 @@ import org.springframework.stereotype.Service;
 
 import java.time.Instant;
 import java.util.Optional;
+import java.util.UUID;
 
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class AuthTokenService {
 
-    @Value("{spring.application.name}")
+    @Value("${spring.application.name:Imprime Ai}")
     private String appName;
 
     private final AuthTokenRepository authTokenRepository;
@@ -45,9 +47,14 @@ public class AuthTokenService {
         try {
             var expiresAt = Instant.now().plus(tokenConfig.getDuration());
             var algorithm = Algorithm.HMAC256(tokenConfig.getKey());
+            UserRole resolvedRole = user.getRole() != null
+                    ? user.getRole()
+                    : (user.getCompanyId() != null ? UserRole.MAKER : UserRole.BUYER);
             String token = JWT.create()
                     .withIssuer(appName)
                     .withSubject(user.getGuid())
+                    .withJWTId(UUID.randomUUID().toString())
+                    .withClaim("role", resolvedRole.name())
                     .withExpiresAt(expiresAt)
                     .sign(algorithm);
 
@@ -70,6 +77,9 @@ public class AuthTokenService {
             @NonNull String token,
             @NonNull AuthToken.TokenType tokenType
     ) {
+        if (token.isBlank()) {
+            throw new UnauthorizedException();
+        }
         return switch (tokenType) {
             case ACCESS -> validateToken(token, authConfig.getAccessToken());
             case REFRESH -> validateToken(token, authConfig.getRefreshToken());

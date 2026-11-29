@@ -4,6 +4,8 @@ import com.auth0.jwt.interfaces.DecodedJWT;
 import jakarta.annotation.Nullable;
 import jakarta.transaction.Transactional;
 import lombok.RequiredArgsConstructor;
+import org.imprime.ai.api.model.enums.MessageCd;
+import org.imprime.ai.api.model.exception.BadRequestException;
 import lombok.extern.slf4j.Slf4j;
 import org.imprime.ai.api.config.AuthConfig;
 import org.imprime.ai.api.http.request.auth.LoginRequest;
@@ -16,6 +18,12 @@ import org.imprime.ai.api.model.dto.TokenDTO;
 import org.imprime.ai.api.model.dto.UserDTO;
 import org.imprime.ai.api.model.enums.StatusCd;
 import org.imprime.ai.api.model.exception.UnauthorizedException;
+import org.imprime.ai.api.notification.chat.UserPresenceCache;
+import org.imprime.ai.api.notification.event.UserRegisteredNotificationEvent;
+import org.imprime.ai.api.notification.security.AccountSecurityService;
+import org.imprime.ai.api.repo.cache.MakerPresenceCache;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.stereotype.Service;
 
@@ -28,10 +36,20 @@ import java.util.Optional;
 @Service
 @RequiredArgsConstructor
 public class AuthService {
+    private static final String BEARER_PREFIX = "Bearer ";
+
     private final AuthConfig authConfig;
     private final UserService userService;
     private final AuthTokenService authTokenService;
     private final BCryptPasswordEncoder passwordEncoder;
+    private final MakerPresenceCache makerPresenceCache;
+    private final LegalDocumentService legalDocuments;
+    @Autowired(required = false)
+    private UserPresenceCache userPresenceCache;
+    @Autowired(required = false)
+    private ApplicationEventPublisher eventPublisher;
+    @Autowired(required = false)
+    private AccountSecurityService accountSecurityService;
 
     /**
      * This is meant to simulate a password hash comparison even when an email match isn't found, making it very much
@@ -59,11 +77,16 @@ public class AuthService {
             throw new UnauthorizedException();
         }
 
+        makerPresenceCache.markUserActivity(user);
+        if (userPresenceCache != null) {
+            userPresenceCache.markActive(user);
+        }
         return generateTokens(user);
     }
 
+    @Transactional
     public AuthResponse refresh(RefreshTokenRequest request) {
-        if (request == null) {
+        if (request == null || request.token() == null || request.token().isBlank()) {
             throw new UnauthorizedException();
         }
 
@@ -73,8 +96,9 @@ public class AuthService {
 
         AuthToken refreshToken = authTokenService.findByToken(jwt.getToken())
                 .orElseThrow(UnauthorizedException::new);
+        refreshToken.setToken(jwt.getToken());
 
-        if (refreshToken.getRevoked()) {
+        if (Boolean.TRUE.equals(refreshToken.getRevoked())) {
             throw new UnauthorizedException();
         }
 
@@ -139,8 +163,67 @@ public class AuthService {
     }
 
     @Transactional
+    public void logout(@Nullable String authorizationHeader, @Nullable RefreshTokenRequest request) {
+        if (authorizationHeader != null && authorizationHeader.startsWith(BEARER_PREFIX)) {
+            String accessJwt = authorizationHeader.substring(BEARER_PREFIX.length()).trim();
+            if (!accessJwt.isBlank()) {
+                try {
+                    DecodedJWT jwt = authTokenService.validateToken(accessJwt, AuthToken.TokenType.ACCESS);
+                    userService.findUserByGuid(jwt.getSubject())
+                            .ifPresent(user -> {
+                                makerPresenceCache.markUserOffline(user);
+                                if (userPresenceCache != null) {
+                                    userPresenceCache.markOffline(user);
+                                }
+                            });
+                } catch (UnauthorizedException ignored) {
+                    // Access token may already be expired when the user logs out.
+                }
+            }
+        }
+
+        if (request != null && request.token() != null && !request.token().isBlank()) {
+            authTokenService.findByToken(request.token()).ifPresent(refreshToken -> {
+                if (!Boolean.TRUE.equals(refreshToken.getRevoked())) {
+                    authTokenService.revoke(refreshToken);
+                }
+                userService.findUserById(refreshToken.getUserId())
+                        .ifPresent(user -> {
+                            makerPresenceCache.markUserOffline(user);
+                            if (userPresenceCache != null) {
+                                userPresenceCache.markOffline(user);
+                            }
+                        });
+            });
+        }
+    }
+
+    @Transactional
     public AuthResponse register(RegisterUserRequest request) {
-        User user = userService.registerUser(request);
-        return generateTokens(user);
+        try {
+            if (request == null || !Boolean.TRUE.equals(request.termsAccepted())
+                    || !Boolean.TRUE.equals(request.privacyAcknowledged())) {
+                throw new BadRequestException(MessageCd.LEGAL_ACCEPTANCE_REQUIRED);
+            }
+            long terms = legalDocuments.requireAcceptableVersion("terms", request.termsVersion());
+            long privacy = legalDocuments.requireAcceptableVersion("privacy", request.privacyVersion());
+            User user = userService.registerUser(request);
+            legalDocuments.recordRegistrationAcceptance(user.getId(), terms, privacy);
+            if (eventPublisher != null) {
+                eventPublisher.publishEvent(new UserRegisteredNotificationEvent(user.getId()));
+            }
+            if (accountSecurityService != null) {
+                accountSecurityService.issueEmailVerificationForUser(user);
+            }
+            makerPresenceCache.markUserActivity(user);
+            if (userPresenceCache != null) {
+                userPresenceCache.markActive(user);
+            }
+            return generateTokens(user);
+        } catch (RuntimeException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new RuntimeException(e);
+        }
     }
 }

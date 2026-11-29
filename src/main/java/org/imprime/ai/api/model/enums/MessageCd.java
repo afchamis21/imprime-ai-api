@@ -2,7 +2,7 @@ package org.imprime.ai.api.model.enums;
 
 import lombok.Getter;
 import lombok.RequiredArgsConstructor;
-import org.imprime.ai.api.model.converter.CodeAttributeConverter;
+import org.imprime.ai.api.model.converter.base.CodeAttributeConverter;
 
 @Getter
 @RequiredArgsConstructor
@@ -10,11 +10,25 @@ public enum MessageCd implements CodeAttribute {
 
     //region System
     INTERNAL_SERVER_ERROR("SYS_500"),
+    LEGAL_ACCEPTANCE_REQUIRED("LEG_001"),
+    LEGAL_VERSION_UNAVAILABLE("LEG_002"),
+    PRINT_DECLARATION_REQUIRED("LEG_003"),
+    PRINT_FILE_INVALID("LEG_004"),
     GENERIC_404("SYS_404"),
+    VALIDATION_ERROR("SYS_400"),
+    INVALID_REQUEST_BODY("SYS_400_BODY"),
+    CONFLICT("SYS_409"),
+    NOT_IMPLEMENTED("SYS_501"),
+    BAD_GATEWAY("SYS_502"),
     //endregion
 
     //region Auth
     UNAUTHORIZED("AUTH_401"),
+    FORBIDDEN("AUTH_403"),
+    ADMIN_ROLE_REQUIRED("ADM_001"),
+    CANNOT_DELETE_SELF("ADM_002"),
+    LAST_ADMIN_PROTECTED("ADM_003"),
+    REASON_REQUIRED("ADM_004"),
     //endregion
 
     //region User
@@ -50,6 +64,7 @@ public enum MessageCd implements CodeAttribute {
     USER_EMAIL_ALREADY_REGISTERED("USR_021"),
     USER_DOCUMENT_ALREADY_REGISTERED("USR_022"),
     USER_PHONE_ALREADY_REGISTERED("USR_023"),
+    USER_NOT_FOUND("USR_024"),
     //endregion
 
     //region Document
@@ -83,6 +98,8 @@ public enum MessageCd implements CodeAttribute {
 
     INVALID_ADDRESS_LINE_2("ADR_017"),
     INVALID_ADDRESS_LINE_2_LENGTH("ADR_018"),
+    ADDRESS_NOT_ACTIVE("ADR_019"),
+    ADDRESS_NOT_FOUND("ADR_020"),
     //endregion
 
     //region Company
@@ -98,16 +115,104 @@ public enum MessageCd implements CodeAttribute {
     MISSING_COMPANY_ADDRESS("COM_007"),
     COMPANY_NAME_ALREADY_REGISTERED("COM_008"),
     COMPANY_DOCUMENT_ALREADY_REGISTERED("COM_009"),
+    COMPANY_NOT_FOUND("COM_010"),
 
     //endregion
 
     //region Phone
     INVALID_PHONE_FORMAT("PHO_001"),
     //endregion
-    ;
 
+    //region File
+    FILE_EMPTY("FL_001"),
+    FILE_MISSING_NAME("FL_002"),
+    FILE_UNSUPPORTED_EXTENSION("FL_003"),
+    //endregion
+
+    //region Order
+    MISSING_ADDRESS_GUID("ORD_001"),
+    INVALID_ADDRESS_GUID("ORD_002"),
+    ERROR_LOADING_MAKERS("ORD_003"),
+    ORDER_NOT_FOUND("ORD_004"),
+    INVALID_ORDER_STATUS_TRANSITION("ORD_005"),
+    //endregion
+
+    //region Chat
+    CHAT_NOT_FOUND("CHAT_001"),
+    OFFER_NOT_NUMERIC("CHAT_002"),
+    MESSAGE_NOT_OFFER("CHAT_003"),
+    //endregion
+
+    //region Maker & Storefront
+    MAKER_NOT_FOUND("MKR_001"),
+    PORTFOLIO_ITEM_NOT_FOUND("MKR_002"),
+    //endregion
+
+    //region Product & Model
+    PRODUCT_NOT_FOUND("PRD_001"),
+    MODEL_NOT_FOUND("MDL_001"),
+    MODEL_NOT_CUSTOMIZABLE("MDL_002"),
+    PURCHASED_MODEL_NOT_FOUND("MDL_003"),
+    //endregion
+
+    //region Review & Favorite
+    REVIEW_NOT_FOUND("REV_001"),
+    REVIEW_ALREADY_EXISTS("REV_002"),
+    REVIEW_ORDER_NOT_ELIGIBLE("REV_003"),
+    FAVORITE_NOT_FOUND("FAV_001"),
+    //endregion
+
+    //region Support
+    SUPPORT_TICKET_NOT_FOUND("SUP_001"),
+    SUPPORT_TICKET_CLOSED("SUP_002"),
+    //endregion
+
+    //region Maker Panel
+    PRINTER_NOT_FOUND("PRT_001"),
+    PRINTER_BUSY("PRT_002"),
+    FILAMENT_NOT_FOUND("FIL_001"),
+    ARCHIVE_FILE_NOT_FOUND("ARC_001"),
+    QUEUE_ITEM_NOT_FOUND("QUE_001"),
+    PROJECT_NOT_FOUND("PRJ_001"),
+    BOM_ITEM_NOT_FOUND("PRJ_002"),
+    PROJECT_ALREADY_COMPLETED("PRJ_003"),
+    MODEL_SOURCE_NOT_FOUND("SRC_001"),
+    MODEL_SOURCE_SYNC_FAILED("SRC_002"),
+    INSUFFICIENT_BALANCE("FIN_001"),
+    PAYOUT_NOT_FOUND("FIN_002"),
+    PAYOUT_INVALID_STATE("FIN_003"),
+    REFUND_NOT_FOUND("REF_001"),
+    REFUND_INVALID_AMOUNT("REF_002"),
+    REFUND_ALREADY_PROCESSED("REF_003"),
+    AUDIT_LOG_NOT_FOUND("AUD_001"),
+    //endregion
+
+    //region Catalog
+    PRINTER_CATALOG_NOT_FOUND("PRT_CAT_001"),
+    PRINTER_CATALOG_ALREADY_EXISTS("PRT_CAT_002"),
+    FILAMENT_CATALOG_NOT_FOUND("FIL_CAT_001"),
+    FILAMENT_CATALOG_ALREADY_EXISTS("FIL_CAT_002"),
+    INVALID_TEMPERATURE_RANGE("CAT_001"),
+    //endregion
+
+    //region Content Reports
+    REPORT_NOT_FOUND("RPT_001"),
+    REPORT_ALREADY_OPEN("RPT_002"),
+    CANNOT_REPORT_OWN_TARGET("RPT_003"),
+    REPORT_INVALID_REQUEST("RPT_004"),
+    //endregion
+
+    //region Instant Quoting & Slicing Validation
+    SLICE_DIVERGENCE_EXCEEDED("SLC_001"),
+    SLICE_VALIDATION_FAILED("SLC_002"),
+    SLICE_VALIDATION_PENDING("SLC_003"),
+    SLICE_CONFIRMATION_REQUIRED("SLC_004"),
+    MAKER_NOT_ELIGIBLE_FOR_QUOTE("SLC_005"),
+    SLICER_UNAVAILABLE("SLC_006");
+    //endregion
     private final String code;
 
+    @jakarta.persistence.Converter
     public static class Converter extends CodeAttributeConverter<MessageCd> {
         public Converter() {
             super(MessageCd.class);
