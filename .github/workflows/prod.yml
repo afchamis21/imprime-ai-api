@@ -3,7 +3,7 @@ name: Deploy to Oracle Cloud
 on:
   push:
     branches:
-      - IA
+      - main
 
 jobs:
   build-and-deploy:
@@ -26,9 +26,9 @@ jobs:
       - name: Transferir arquivo .jar para a VM (SCP)
         uses: appleboy/scp-action@v0.1.4
         with:
-          host: ${{ secrets.HOST }}
+          host: ${{ secrets.HOST_PROD }}
           username: ${{ secrets.USERNAME }}
-          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          key: ${{ secrets.SSH_PRIVATE_KEY_PROD }}
           source: "target/*.jar"
           target: "/opt/app/"
           strip_components: 1
@@ -36,10 +36,13 @@ jobs:
       - name: Reiniciar a aplicação na VM (SSH)
         uses: appleboy/ssh-action@v1.0.0
         with:
-          host: ${{ secrets.HOST }}
+          host: ${{ secrets.HOST_PROD }}
           username: ${{ secrets.USERNAME }}
-          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          key: ${{ secrets.SSH_PRIVATE_KEY_PROD }}
+          envs: ENV_FILE_PROD
           script: |
+            # Atualiza o arquivo .env a partir do GitHub Secret
+            printf "%s\n" "$ENV_FILE_PROD" > /opt/app/.env
             # Remove arquivos velhos e renomeia o novo
             rm -f /opt/app/*.original
             mv /opt/app/imprime-ai-api-*.jar /opt/app/backend.jar
