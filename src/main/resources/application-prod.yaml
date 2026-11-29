@@ -1,0 +1,78 @@
+spring:
+  datasource:
+    url: ${DB_URL}
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
+    driver-class-name: org.postgresql.Driver
+    hikari:
+      maximum-pool-size: ${DB_POOL_MAX_SIZE:10}
+      minimum-idle: ${DB_POOL_MIN_IDLE:2}
+      connection-timeout: 20000
+      initialization-fail-timeout: 10000
+      connection-test-query: SELECT 1
+
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        dialect: org.hibernate.dialect.PostgreSQLDialect
+    show-sql: false
+
+  flyway:
+    enabled: true
+    baseline-on-migrate: ${FLYWAY_BASELINE_ON_MIGRATE:false}
+    locations: classpath:db/migration
+    clean-disabled: true
+
+  rabbitmq:
+    host: ${RABBITMQ_HOST}
+    port: ${RABBITMQ_PORT:5672}
+    username: ${RABBITMQ_USERNAME}
+    password: ${RABBITMQ_PASSWORD}
+    virtual-host: ${RABBITMQ_VHOST:/}
+
+auth:
+  access-token:
+    key: ${JWT_ACCESS_KEY}
+    duration: ${JWT_ACCESS_DURATION:5m}
+    token-type: access
+  refresh-token:
+    key: ${JWT_REFRESH_KEY}
+    duration: ${JWT_REFRESH_DURATION:2h}
+    token-type: refresh
+
+cors:
+  allowed-origins:
+    - https://imprimeai.shop
+    - https://www.imprimeai.shop
+    - https://api.imprimeai.shop
+    - https://admin.imprimeai.shop
+    - ${CORS_ORIGINS:}
+
+websocket:
+  allowed-origins:
+    - https://imprimeai.shop
+    - https://www.imprimeai.shop
+    - https://api.imprimeai.shop
+    - https://admin.imprimeai.shop
+    - ${WS_ALLOWED_ORIGINS:${CORS_ORIGINS:}}
+
+imprime:
+  ai:
+    api:
+      environment: prod
+    slicing:
+      binary-path: ${SLICING_CLI_BINARY:bambu-studio}
+      validation:
+        fail-open-on-unavailable: false
+    notification:
+      enabled: ${NOTIFICATIONS_EMAIL_ENABLED:true}
+      public-base-url: ${APP_PUBLIC_BASE_URL:https://imprimeai.shop}
+      mail:
+        provider: ${MAIL_PROVIDER:resend}
+        from-address: ${MAIL_FROM_ADDRESS:nao-responda@imprimeai.shop}
+        from-name: ${MAIL_FROM_NAME:Imprime AÍ}
+        reply-to: ${MAIL_REPLY_TO:suporte@imprimeai.shop}
+        resend-api-key: ${RESEND_API_KEY}

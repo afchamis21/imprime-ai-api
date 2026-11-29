@@ -34,7 +34,13 @@ public class FileAsset extends Auditable {
     @Getter
     @RequiredArgsConstructor
     public enum AssetType implements CodeAttribute {
-        MODEL("MO");
+        MODEL("MO"),
+        IMAGE("IM"),
+        ARCHIVE_3D("AR"),
+        SCAD_SCRIPT("SC"),
+        ATTACHMENT("AT"),
+        VALIDATED_3MF("V3"),
+        VALIDATED_GCODE("VG");
         private final String code;
 
         @jakarta.persistence.Converter

@@ -26,6 +26,20 @@ spring:
     locations: classpath:db/migration
     clean-disabled: false
 
+  mail:
+    host: ${MAIL_HOST:localhost}
+    port: ${MAIL_PORT:1025}
+    default-encoding: UTF-8
+    properties:
+      mail:
+        smtp:
+          auth: false
+          starttls:
+            enable: false
+          connectiontimeout: 5000
+          timeout: 5000
+          writetimeout: 5000
+
 auth:
   access-token:
     key: ${JWT_ACCESS_KEY}
@@ -37,21 +51,42 @@ auth:
     token-type: refresh
 
 cors:
-  path-pattern: /**
-  allowed-methods:
-    - GET
-    - POST
-    - PUT
-    - PATCH
-    - DELETE
   allowed-origins:
-    - ${CORS_ORIGINS:http://localhost:5173} # Se a variável não existir, usa o localhost por padrão
+    - https://imprimeai.shop
+    - https://www.imprimeai.shop
+    - https://api.imprimeai.shop
+    - https://admin.imprimeai.shop
+    - http://localhost:5173
+    - http://127.0.0.1:5173
+    - http://localhost:4173
+    - http://localhost:5174
+    - http://127.0.0.1:5174
+    - http://localhost:4174
+    - ${CORS_ORIGINS:}
 
 websocket:
   allowed-origins:
-    - ${CORS_ORIGINS:http://localhost:5173}
+    - https://imprimeai.shop
+    - https://www.imprimeai.shop
+    - https://api.imprimeai.shop
+    - https://admin.imprimeai.shop
+    - http://localhost:5173
+    - http://127.0.0.1:5173
+    - http://localhost:4173
+    - http://localhost:5174
+    - http://127.0.0.1:5174
+    - http://localhost:4174
+    - ${WS_ALLOWED_ORIGINS:${CORS_ORIGINS:}}
 
 imprime:
   ai:
     api:
       environment: dev
+    slicing:
+      binary-path: ${SLICING_CLI_BINARY:bambu-studio}
+      validation:
+        fail-open-on-unavailable: ${SLICING_FAIL_OPEN_ON_UNAVAILABLE:false}
+    notification:
+      public-base-url: ${APP_PUBLIC_BASE_URL:http://localhost:5173}
+      mail:
+        provider: ${MAIL_PROVIDER:smtp}

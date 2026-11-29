@@ -18,6 +18,9 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.util.List;
+import java.util.UUID;
+
 @RestController
 @RequiredArgsConstructor
 @RequestMapping("/order-pipeline")
@@ -45,11 +48,23 @@ public class PipelineController {
     })
     @PostMapping(value = "/start", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseEntity<BaseResponse<StartOrderResponse>> start(
-            @Parameter(description = "Arquivo do modelo 3D nos formatos `.stl` ou `.3mf`", required = true)
-            @RequestPart("file") MultipartFile file,
+            @Parameter(description = "Arquivo(s) do modelo 3D nos formatos `.stl` ou `.3mf` (1 por mesa)", required = true)
+            @RequestPart("file") List<MultipartFile> files,
+            @Parameter(description = "JSON opcional com metadados por mesa (`OrderPlateMetadataRequest[]`)")
+            @RequestParam(value = "platesMetadata", required = false) String platesMetadata,
             @Parameter(description = "GUID do endereço de entrega pertencente ao cliente", required = true)
-            @RequestParam String addressGuid) {
-        return BaseResponse.ok(orderService.start(file, new StartOrderRequest(addressGuid)));
+            @RequestParam String addressGuid,
+            @RequestParam(required = false) Boolean rightsDeclared,
+            @RequestParam(required = false) String declarationVersion,
+            @RequestParam(required = false) String prohibitedItemsVersion,
+            @RequestHeader(name = "Idempotency-Key", required = false) UUID requestId) {
+        return BaseResponse.ok(orderService.start(files, platesMetadata,
+                new StartOrderRequest(addressGuid, rightsDeclared, declarationVersion, prohibitedItemsVersion), requestId));
+    }
+
+    @PostMapping("/quote-draft")
+    public ResponseEntity<BaseResponse<StartOrderResponse>> quoteDraft(@RequestParam String addressGuid) {
+        return BaseResponse.ok(orderService.startQuoteDraft(addressGuid));
     }
 
     // TODO

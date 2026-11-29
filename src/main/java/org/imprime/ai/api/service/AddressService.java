@@ -10,6 +10,7 @@ import org.imprime.ai.api.model.User;
 import org.imprime.ai.api.model.dto.AddressDTO;
 import org.imprime.ai.api.model.dto.Owner;
 import org.imprime.ai.api.model.enums.EntityType;
+import org.imprime.ai.api.model.enums.StatusCd;
 import org.imprime.ai.api.repo.dao.AddressDAO;
 import org.imprime.ai.api.repo.db.AddressRepository;
 import org.springframework.stereotype.Service;
@@ -38,6 +39,7 @@ public class AddressService {
         address.setCountry(request.country());
 
         address.setZipCode(request.zipCode());
+        address.setNeighborhood(request.neighborhood());
 
         address.setAddressLine1(request.addressLine1());
         address.setAddressLine2(request.addressLine2());
@@ -59,7 +61,7 @@ public class AddressService {
 
     @NonNull
     public List<Address> findAllForUser(User user) {
-        return addressRepository.findAllByOwnerTypeAndOwnerId(EntityType.USER, user.getId());
+        return addressRepository.findAllByOwnerTypeAndOwnerIdAndStatus(EntityType.USER, user.getId(), StatusCd.ACTIVE);
     }
 
     public List<AddressDTO> findPageByOwner(List<Owner<Long>> owners, Integer page, Integer size) {
