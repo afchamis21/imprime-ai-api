@@ -50,6 +50,9 @@ public class MakerArchiveFile extends Auditable {
     @Column(name = "THUMBNAIL_URL", length = 1000)
     private String thumbnailUrl;
 
+    @Column(name = "THUMBNAIL_KEY", length = 1000)
+    private String thumbnailKey;
+
     @Convert(converter = MaterialType.Converter.class)
     @Column(name = "MATERIAL", nullable = false, length = 30)
     private MaterialType material;

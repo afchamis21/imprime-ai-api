@@ -31,7 +31,9 @@ public record MessageDTO(
         @Schema(description = "Largura da embalagem em cm")
         BigDecimal packageWidth,
         @Schema(description = "Comprimento da embalagem em cm")
-        BigDecimal packageLength
+        BigDecimal packageLength,
+        @Schema(description = "Indica que a mensagem inclui a miniatura de um modelo do pedido")
+        boolean hasModelThumbnail
 ) {
     public MessageDTO(
             String messageGuid,
@@ -41,7 +43,7 @@ public record MessageDTO(
             Instant sentAt,
             Instant modifiedAt
     ) {
-        this(messageGuid, content, type, sender, sentAt, modifiedAt, null, null, null, null, null);
+        this(messageGuid, content, type, sender, sentAt, modifiedAt, null, null, null, null, null, false);
     }
 
     public static MessageDTO from(ChatMessage chatMessage, User sender) {
@@ -56,7 +58,8 @@ public record MessageDTO(
                 chatMessage.getPackageWeight(),
                 chatMessage.getPackageHeight(),
                 chatMessage.getPackageWidth(),
-                chatMessage.getPackageLength()
+                chatMessage.getPackageLength(),
+                chatMessage.getThumbnailOrderFileId() != null
         );
     }
 }

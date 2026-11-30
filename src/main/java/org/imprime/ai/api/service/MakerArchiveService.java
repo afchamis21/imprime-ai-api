@@ -12,9 +12,9 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.web.multipart.MultipartFile;
 
 public interface MakerArchiveService {
-    PageResponse<ArchiveFileResponse> listFiles(String query, FileFormat3D format, MaterialType material, String projectGuid, Pageable pageable);
+    PageResponse<ArchiveFileResponse> listFiles(String query, FileFormat3D format, MaterialType material, String projectGuid, boolean includeThumbnails, Pageable pageable);
 
-    ArchiveFileResponse uploadArchiveFile(MultipartFile file, CreateArchiveFileRequest metadata);
+    ArchiveFileResponse uploadArchiveFile(MultipartFile file, CreateArchiveFileRequest metadata, MultipartFile thumbnail);
 
     ArchiveFileDownloadResponse generateDownloadUrl(String fileGuid);
 

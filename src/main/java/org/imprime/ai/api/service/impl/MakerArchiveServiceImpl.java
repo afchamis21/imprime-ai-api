@@ -2,6 +2,7 @@ package org.imprime.ai.api.service.impl;
 
 import jakarta.transaction.Transactional;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.imprime.ai.api.http.request.maker.CreateArchiveFileRequest;
 import org.imprime.ai.api.http.request.maker.ReprintArchiveFileRequest;
 import org.imprime.ai.api.http.response.PageResponse;
@@ -22,6 +23,7 @@ import org.imprime.ai.api.model.enums.QueuePriority;
 import org.imprime.ai.api.model.enums.StatusCd;
 import org.imprime.ai.api.model.exception.ForbiddenException;
 import org.imprime.ai.api.model.exception.NotFoundException;
+import org.imprime.ai.api.model.oci.ObjectStorageKey;
 import org.imprime.ai.api.repo.db.AssetRepository;
 import org.imprime.ai.api.repo.db.FilamentRepository;
 import org.imprime.ai.api.repo.db.FileAssetRepository;
@@ -32,6 +34,7 @@ import org.imprime.ai.api.service.FileAssetService;
 import org.imprime.ai.api.service.MakerArchiveService;
 import org.imprime.ai.api.service.MakerCompanyResolver;
 import org.imprime.ai.api.service.ObjectStorageService;
+import org.imprime.ai.api.service.ModelThumbnailService;
 import org.imprime.ai.api.util.CatalogDtoMapper;
 import org.imprime.ai.api.util.JsonCodec;
 import org.imprime.ai.api.util.PageUtils;
@@ -52,10 +55,12 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class MakerArchiveServiceImpl implements MakerArchiveService {
     private static final Duration DOWNLOAD_URL_TTL = Duration.ofMinutes(15);
+    private static final Duration THUMBNAIL_URL_TTL = Duration.ofHours(1);
     private static final BigDecimal DEFAULT_PRINTER_KW = new BigDecimal("0.300");
 
     private final MakerCompanyResolver makerCompanyResolver;
@@ -69,6 +74,7 @@ public class MakerArchiveServiceImpl implements MakerArchiveService {
     private final ObjectStorageService objectStorageService;
     private final MakerPrintQueueServiceImpl printQueueService;
     private final JsonCodec jsonCodec;
+    private final ModelThumbnailService modelThumbnailService;
 
     @Override
     public PageResponse<ArchiveFileResponse> listFiles(
@@ -76,6 +82,7 @@ public class MakerArchiveServiceImpl implements MakerArchiveService {
             FileFormat3D format,
             MaterialType material,
             String projectGuid,
+            boolean includeThumbnails,
             Pageable pageable) {
         Company company = makerCompanyResolver.requireActiveMakerCompany();
         List<MakerArchiveFile> allFiles = archiveFileRepository.findAllByCompanyIdAndStatus(company.getId(), StatusCd.ACTIVE);
@@ -103,32 +110,30 @@ public class MakerArchiveServiceImpl implements MakerArchiveService {
                 .sorted(buildComparator(pageable))
                 .toList();
 
-        Set<Long> filamentIds = filtered.stream().map(MakerArchiveFile::getFilamentId).filter(Objects::nonNull).collect(Collectors.toSet());
+        PageResponse<MakerArchiveFile> page = PageUtils.paginate(filtered, pageable);
+        Set<Long> filamentIds = page.content().stream().map(MakerArchiveFile::getFilamentId).filter(Objects::nonNull).collect(Collectors.toSet());
         Map<Long, String> filamentGuids = filamentIds.isEmpty()
                 ? Map.of()
                 : filamentRepository.findAllByIdIn(filamentIds).stream()
                 .collect(Collectors.toMap(Filament::getId, Filament::getGuid, (a, b) -> a));
 
-        Set<Long> projectIds = filtered.stream().map(MakerArchiveFile::getMakerProjectId).filter(Objects::nonNull).collect(Collectors.toSet());
+        Set<Long> projectIds = page.content().stream().map(MakerArchiveFile::getMakerProjectId).filter(Objects::nonNull).collect(Collectors.toSet());
         Map<Long, String> projectGuids = projectIds.isEmpty()
                 ? Map.of()
                 : projectRepository.findAllByIdIn(projectIds).stream()
                 .collect(Collectors.toMap(MakerProject::getId, MakerProject::getGuid, (a, b) -> a));
 
-        List<ArchiveFileResponse> responses = filtered.stream()
-                .map(file -> toResponse(
-                        file,
-                        file.getFilamentId() != null ? filamentGuids.get(file.getFilamentId()) : null,
-                        file.getMakerProjectId() != null ? projectGuids.get(file.getMakerProjectId()) : null
-                ))
-                .toList();
-
-        return PageUtils.paginate(responses, pageable);
+        return page.map(file -> toResponse(
+                file,
+                file.getFilamentId() != null ? filamentGuids.get(file.getFilamentId()) : null,
+                file.getMakerProjectId() != null ? projectGuids.get(file.getMakerProjectId()) : null,
+                includeThumbnails
+        ));
     }
 
     @Override
     @Transactional
-    public ArchiveFileResponse uploadArchiveFile(MultipartFile file, CreateArchiveFileRequest metadata) {
+    public ArchiveFileResponse uploadArchiveFile(MultipartFile file, CreateArchiveFileRequest metadata, MultipartFile thumbnail) {
         Company company = makerCompanyResolver.requireActiveMakerCompany();
 
         Filament filament = null;
@@ -174,11 +179,13 @@ public class MakerArchiveServiceImpl implements MakerArchiveService {
         archiveFile.setSourceName(CatalogDtoMapper.firstNonBlank(metadata.sourceName(), "Upload Local"));
         archiveFile.setEstimatedCost(calculateEstimatedCost(metadata, filament, company));
 
+        archiveFile.setThumbnailKey(modelThumbnailService.upload(asset, thumbnail));
         MakerArchiveFile saved = archiveFileRepository.save(archiveFile);
         return toResponse(
                 saved,
                 filament != null ? filament.getGuid() : null,
-                project != null ? project.getGuid() : null
+                project != null ? project.getGuid() : null,
+                true
         );
     }
 
@@ -216,6 +223,8 @@ public class MakerArchiveServiceImpl implements MakerArchiveService {
         String lower = fileName.toLowerCase(Locale.ROOT);
         String contentType = lower.endsWith(".stl") ? "model/stl"
                 : lower.endsWith(".3mf") ? "model/3mf"
+                : lower.endsWith(".obj") ? "model/obj"
+                : lower.endsWith(".gltf") ? "model/gltf+json"
                 : lower.endsWith(".glb") ? "model/gltf-binary"
                 : "application/octet-stream";
         return new org.imprime.ai.api.service.OrderManagementService.OrderFileContent(fileName, contentType, bytes);
@@ -343,14 +352,27 @@ public class MakerArchiveServiceImpl implements MakerArchiveService {
         return hasRate ? total.setScale(2, RoundingMode.HALF_UP) : null;
     }
 
-    private ArchiveFileResponse toResponse(MakerArchiveFile file, String filamentGuid, String projectGuid) {
+    private String resolveThumbnailUrl(MakerArchiveFile file) {
+        if (file.getThumbnailKey() != null) {
+            try {
+                ObjectStorageKey key = ObjectStorageKey.of(file.getThumbnailKey(), FileAsset.AssetType.IMAGE);
+                return objectStorageService.createPresignedDownloadUrl(key, THUMBNAIL_URL_TTL).url();
+            } catch (RuntimeException e) {
+                log.warn("Could not resolve archive thumbnail for file [{}]", file.getGuid());
+            }
+        }
+        return file.getThumbnailUrl();
+    }
+
+    private ArchiveFileResponse toResponse(
+            MakerArchiveFile file, String filamentGuid, String projectGuid, boolean includeThumbnails) {
         return new ArchiveFileResponse(
                 file.getGuid(),
                 file.getFileName(),
                 file.getDisplayName(),
                 file.getFormat(),
                 file.getFileSizeBytes() != null ? file.getFileSizeBytes() : 0L,
-                file.getThumbnailUrl(),
+                includeThumbnails ? resolveThumbnailUrl(file) : null,
                 file.getMaterial(),
                 file.getColorName(),
                 file.getColorHex(),

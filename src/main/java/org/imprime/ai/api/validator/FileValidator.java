@@ -22,7 +22,7 @@ public class FileValidator {
     public FileValidator() {
         ALLOWED_EXTENSIONS.put(FileAsset.AssetType.MODEL, Set.of("stl", "3mf", "obj", "glb", "scad"));
         ALLOWED_EXTENSIONS.put(FileAsset.AssetType.IMAGE, Set.of("png", "jpg", "jpeg", "webp", "gif", "svg", "avif"));
-        ALLOWED_EXTENSIONS.put(FileAsset.AssetType.ARCHIVE_3D, Set.of("stl", "3mf", "gcode", "obj"));
+        ALLOWED_EXTENSIONS.put(FileAsset.AssetType.ARCHIVE_3D, Set.of("stl", "3mf", "gcode", "obj", "glb", "gltf"));
         ALLOWED_EXTENSIONS.put(FileAsset.AssetType.SCAD_SCRIPT, Set.of("scad"));
         ALLOWED_EXTENSIONS.put(FileAsset.AssetType.VALIDATED_3MF, Set.of("3mf"));
         ALLOWED_EXTENSIONS.put(FileAsset.AssetType.VALIDATED_GCODE, Set.of("gcode"));

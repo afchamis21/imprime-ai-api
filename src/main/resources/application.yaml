@@ -65,6 +65,14 @@ logging:
 
 imprime:
   ai:
+    external-catalog:
+      thingiverse-app-token: ${THINGIVERSE_APP_TOKEN:}
+      my-mini-factory-api-key: ${MYMINIFACTORY_API_KEY:}
+      max-import-file-bytes: ${ACERVO_MAX_IMPORT_FILE_BYTES:157286400}
+      sketchfab-api-token: ${SKETCHFAB_API_TOKEN:}
+      github-token: ${ACERVO_GITHUB_TOKEN:}
+      cache-ttl-minutes: ${ACERVO_CACHE_TTL_MINUTES:30}
+      sync-batch-size: ${ACERVO_SYNC_BATCH_SIZE:60}
     api:
       default-language: en_us
       crypto:

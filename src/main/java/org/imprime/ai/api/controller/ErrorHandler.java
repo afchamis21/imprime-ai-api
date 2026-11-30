@@ -21,6 +21,7 @@ import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 @Slf4j
@@ -149,6 +150,11 @@ public class ErrorHandler {
         ServiceContext.addException(e);
 
         return BaseResponse.build(null, HttpStatus.NOT_FOUND);
+    }
+
+    @ExceptionHandler(MaxUploadSizeExceededException.class)
+    public ResponseEntity<Void> handleMaxUploadSize(MaxUploadSizeExceededException e) {
+        return ResponseEntity.status(e.getStatusCode()).build();
     }
 
     @ExceptionHandler(value = { Exception.class })

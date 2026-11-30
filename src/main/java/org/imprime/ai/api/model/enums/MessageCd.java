@@ -208,7 +208,11 @@ public enum MessageCd implements CodeAttribute {
     SLICE_VALIDATION_PENDING("SLC_003"),
     SLICE_CONFIRMATION_REQUIRED("SLC_004"),
     MAKER_NOT_ELIGIBLE_FOR_QUOTE("SLC_005"),
-    SLICER_UNAVAILABLE("SLC_006");
+    SLICER_UNAVAILABLE("SLC_006"),
+    //endregion
+
+    //region In-app Notifications
+    NOTIFICATION_NOT_FOUND("NTF_001");
     //endregion
     private final String code;
 

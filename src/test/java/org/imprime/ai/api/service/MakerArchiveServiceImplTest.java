@@ -67,6 +67,9 @@ class MakerArchiveServiceImplTest {
     private OrderRepository orderRepository;
     @Mock
     private ObjectStorageService objectStorageService;
+
+    @Mock
+    private ModelThumbnailService modelThumbnailService;
     @Mock
     private MakerPrintQueueServiceImpl printQueueService;
     @Spy
@@ -119,7 +122,7 @@ class MakerArchiveServiceImplTest {
                 List.of("Controle"), "Upload Local", null, null
         );
 
-        ArchiveFileResponse response = service.uploadArchiveFile(file, metadata);
+        ArchiveFileResponse response = service.uploadArchiveFile(file, metadata, null);
 
         // 100g @ 120/kg = 12.00; 2h * 0.300kW * 1.00 = 0.60; 2h * 2.00 = 4.00 => 16.60
         assertEquals("arc-1", response.guid());

@@ -34,6 +34,8 @@ import org.imprime.ai.api.model.exception.ConflictException;
 import org.imprime.ai.api.model.exception.ForbiddenException;
 import org.imprime.ai.api.model.exception.NotFoundException;
 import org.imprime.ai.api.notification.chat.ChatReadStateService;
+import org.imprime.ai.api.notification.inapp.InAppNotificationComposer;
+import org.imprime.ai.api.notification.inapp.InAppNotificationService;
 import org.imprime.ai.api.repo.db.AddressRepository;
 import org.imprime.ai.api.repo.db.ChatMessageRepository;
 import org.imprime.ai.api.repo.db.ChatRepository;
@@ -77,6 +79,8 @@ public class ChatRestServiceImpl implements ChatRestService {
     private final OrderViewAssembler orderViewAssembler;
     @Autowired(required = false)
     private ChatReadStateService chatReadStateService;
+    @Autowired(required = false)
+    private InAppNotificationService inAppNotificationService;
     @Autowired(required = false)
     private ShippingQuoteService shippingQuoteService;
     @Autowired(required = false)
@@ -182,10 +186,23 @@ public class ChatRestServiceImpl implements ChatRestService {
     public PageResponse<MessageDTO> listChatMessages(UUID chatId, Pageable pageable) {
         chatService.findAuthorizedChat(chatId);
         if (pageable != null && pageable.getPageNumber() == 0 && chatReadStateService != null) {
-            ServiceContext.getUser().ifPresent(caller -> chatReadStateService.markAsRead(chatId, caller.getGuid()));
+            ServiceContext.getUser().ifPresent(caller -> {
+                chatReadStateService.markAsRead(chatId, caller.getGuid());
+                markChatNotificationsRead(caller, chatId);
+            });
         }
         Page<ChatMessage> page = chatMessageRepository.findAllByChatIdOrderByCreateDtDesc(chatId, pageable);
         return PageResponse.from(page.map(this::toMessageDto));
+    }
+
+    @Override
+    public byte[] downloadMessageModelThumbnail(UUID chatId, String messageGuid) {
+        return chatService.downloadMessageModelThumbnail(chatId, messageGuid);
+    }
+
+    @Override
+    public Optional<byte[]> findDraftModelThumbnail(String orderGuid) {
+        return chatService.findDraftModelThumbnail(orderGuid);
     }
 
     @Override
@@ -194,6 +211,22 @@ public class ChatRestServiceImpl implements ChatRestService {
         User caller = ServiceContext.getUserOrThrow();
         if (chatReadStateService != null) {
             chatReadStateService.markAsRead(chatId, caller.getGuid());
+        }
+        markChatNotificationsRead(caller, chatId);
+    }
+
+    /**
+     * Ao abrir/ler um chat, as notificações in-app daquele chat deixam de ser relevantes.
+     * Best-effort: falhas aqui nunca impedem a leitura do chat.
+     */
+    private void markChatNotificationsRead(User caller, UUID chatId) {
+        if (inAppNotificationService == null || caller == null || chatId == null) {
+            return;
+        }
+        try {
+            inAppNotificationService.markEntityRead(caller, InAppNotificationComposer.ENTITY_CHAT, chatId.toString());
+        } catch (RuntimeException ignored) {
+            // Notificação in-app é complementar ao estado de leitura do chat.
         }
     }
 
@@ -410,6 +443,9 @@ public class ChatRestServiceImpl implements ChatRestService {
         }
         if (MessageType.ATTACHMENT.equals(msg.getType())) {
             return "📎 Anexo enviado";
+        }
+        if (msg.getThumbnailOrderFileId() != null && msg.getContent().isBlank()) {
+            return "Miniatura do modelo 3D";
         }
         return msg.getContent();
     }

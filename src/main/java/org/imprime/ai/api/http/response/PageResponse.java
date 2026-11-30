@@ -4,6 +4,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import org.springframework.data.domain.Page;
 
 import java.util.List;
+import java.util.function.Function;
 
 @Schema(description = "Resposta paginada padrão")
 public record PageResponse<T>(
@@ -22,6 +23,10 @@ public record PageResponse<T>(
         @Schema(description = "Indica se esta é a última página", example = "false")
         boolean last
 ) {
+    public <R> PageResponse<R> map(Function<T, R> mapper) {
+        return new PageResponse<>(content.stream().map(mapper).toList(), page, size, totalElements, totalPages, first, last);
+    }
+
     public static <T> PageResponse<T> from(Page<T> page) {
         return new PageResponse<>(
                 page.getContent(),
