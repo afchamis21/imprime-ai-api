@@ -41,7 +41,7 @@ import java.util.UUID;
 
 @Service
 public class QuoteCheckoutService {
-    private static final String SIMULATED_PREFIX = "cs_quote_sim_";
+    static final String SIMULATED_PREFIX = "cs_quote_sim_";
     private final OrderRepository orders;
     private final OrderStatusService statuses;
     private final StripeConfigProperties stripe;
@@ -184,7 +184,7 @@ public class QuoteCheckoutService {
         }
     }
 
-    private void applySelectedShippingQuote(
+    void applySelectedShippingQuote(
             Order order,
             User buyer,
             String shippingQuoteGuid,
@@ -241,7 +241,7 @@ public class QuoteCheckoutService {
         orders.save(order);
     }
 
-    private void requireInstantQuoteSlicingValidated(Order order) {
+    void requireInstantQuoteSlicingValidated(Order order) {
         if (order.getPricingSource() != org.imprime.ai.api.model.enums.OrderPricingSource.INSTANT_QUOTE) {
             return;
         }
@@ -260,7 +260,7 @@ public class QuoteCheckoutService {
         }
     }
 
-    private BigDecimal resolveServiceSubtotal(Order order) {
+    BigDecimal resolveServiceSubtotal(Order order) {
         if (order.getPricingSource() == org.imprime.ai.api.model.enums.OrderPricingSource.INSTANT_QUOTE
                 && order.getServerValidatedAmount() != null) {
             return order.getServerValidatedAmount().setScale(2, RoundingMode.HALF_UP);
@@ -278,7 +278,7 @@ public class QuoteCheckoutService {
         return value == null ? BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP) : value.setScale(2, RoundingMode.HALF_UP);
     }
 
-    private static String buildShippingLineItemName(Order order) {
+    static String buildShippingLineItemName(Order order) {
         String carrier = StringUtils.hasText(order.getCarrierName()) ? order.getCarrierName().trim() : null;
         String service = StringUtils.hasText(order.getShippingServiceName()) ? order.getShippingServiceName().trim() : null;
         if (carrier != null && service != null) {
@@ -336,7 +336,7 @@ public class QuoteCheckoutService {
         }
     }
 
-    private void publishQuotePurchased(Order order) {
+    void publishQuotePurchased(Order order) {
         if (eventPublisher != null && order != null) {
             eventPublisher.publishEvent(new OrderPurchasedNotificationEvent(
                     order.getId(),
@@ -351,16 +351,16 @@ public class QuoteCheckoutService {
         return new CheckoutSessionResponse(order.getCheckoutSessionId(), url, status, order.getOrderTotal(), stripe.getCurrency());
     }
 
-    private Order lock(String guid) {
+    Order lock(String guid) {
         return orders.findLockedByGuid(guid)
                 .orElseThrow(() -> new org.imprime.ai.api.model.exception.NotFoundException(MessageCd.ORDER_NOT_FOUND));
     }
 
-    private void requireBuyer(Order order, User user) {
+    void requireBuyer(Order order, User user) {
         if (!Objects.equals(order.getBuyerId(), user.getId())) throw new ForbiddenException();
     }
 
-    private boolean canSimulate() {
+    boolean canSimulate() {
         return stripe.isAllowSimulatedOrderCheckout() && !StringUtils.hasText(stripe.getSecretKey());
     }
 
@@ -369,7 +369,7 @@ public class QuoteCheckoutService {
         return RequestOptions.builder().setApiKey(stripe.getSecretKey()).build();
     }
 
-    private String checkoutReturnUrl(String orderGuid) {
+    String checkoutReturnUrl(String orderGuid) {
         URI configured = URI.create(stripe.getSuccessUrl().replace("{CHECKOUT_SESSION_ID}", "session"));
         return configured.getScheme() + "://" + configured.getAuthority() + "/chat?order_guid=" + orderGuid;
     }

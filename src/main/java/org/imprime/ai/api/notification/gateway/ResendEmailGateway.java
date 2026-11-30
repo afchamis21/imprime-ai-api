@@ -12,7 +12,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
 /**
- * Gateway de produção usando o SDK oficial da Resend para Java com Idempotency-Key.
+ * Gateway usando o SDK oficial da Resend para Java com Idempotency-Key.
  */
 @Slf4j
 @Component
@@ -89,7 +89,7 @@ public class ResendEmailGateway implements EmailGateway {
         }
         String apiKey = properties.getMail().getResendApiKey();
         if (apiKey == null || apiKey.isBlank()) {
-            throw new NonRetryableEmailException("RESEND_API_KEY não configurada no ambiente de produção.");
+            throw new NonRetryableEmailException("RESEND_API_KEY não configurada para o provedor Resend.");
         }
         return new Resend(apiKey.trim());
     }

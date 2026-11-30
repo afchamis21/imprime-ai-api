@@ -7,7 +7,16 @@ import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import com.stripe.exception.SignatureVerificationException;
+import com.stripe.model.Account;
 import com.stripe.model.Event;
+import org.imprime.ai.api.http.response.CheckoutOptionsResponse;
+import org.imprime.ai.api.model.enums.MessageCd;
+import org.imprime.ai.api.model.exception.BadRequestException;
+import org.imprime.ai.api.service.payment.CartCheckoutService;
+import org.imprime.ai.api.service.QuoteOrderPaymentService;
+import org.imprime.ai.api.http.response.QuotePaymentStatusResponse;
+import java.util.Map;
+import org.imprime.ai.api.service.payment.StripeConnectOnboardingService;
 import com.stripe.model.checkout.Session;
 import com.stripe.net.Webhook;
 import jakarta.validation.Valid;
@@ -43,21 +52,40 @@ public class PaymentController {
     private final ShippingQuoteService shippingQuoteService;
     private final QuoteCheckoutService quoteCheckout;
     private final StripeConfigProperties stripe;
+    private final CartCheckoutService cartCheckout;
+    private final QuoteOrderPaymentService quoteOrderPayment;
+    private final StripeConnectOnboardingService connectOnboarding;
 
+    @Operation(
+            summary = "Pagar proposta do chat (Pix ou cartão)",
+            description = "Cria a Checkout Session na conta conectada do maker (Direct Charges) travada no `paymentMethod` escolhido, com a taxa de processamento repassada e as travas antifraude do Pix."
+    )
     @JwtAuthenticated
     @PostMapping("/quote-orders/{orderGuid}/checkout")
     public ResponseEntity<BaseResponse<CheckoutSessionResponse>> createQuoteCheckout(
             @PathVariable String orderGuid,
             @Valid @RequestBody(required = false) CreateQuoteCheckoutRequest request) {
-        return BaseResponse.ok(quoteCheckout.create(orderGuid, request));
+        return BaseResponse.ok(quoteOrderPayment.create(orderGuid, request));
+    }
+
+    @Operation(
+            summary = "Opções de pagamento da proposta (Pix / Cartão)",
+            description = "Recalcula no servidor o total de cada método para a proposta e a cotação de frete escolhida, e informa a elegibilidade do Pix. Não altera o pedido."
+    )
+    @JwtAuthenticated
+    @PostMapping("/quote-orders/{orderGuid}/checkout/options")
+    public ResponseEntity<BaseResponse<CheckoutOptionsResponse>> quoteCheckoutOptions(
+            @PathVariable String orderGuid,
+            @Valid @RequestBody(required = false) CreateQuoteCheckoutRequest request) {
+        return BaseResponse.ok(quoteOrderPayment.options(orderGuid, request));
     }
 
     @JwtAuthenticated
     @PostMapping("/quote-orders/{orderGuid}/confirm")
-    public ResponseEntity<Void> confirmQuoteCheckout(@PathVariable String orderGuid,
-                                                     @Valid @RequestBody ConfirmQuoteCheckout request) {
-        quoteCheckout.confirm(orderGuid, request.sessionId());
-        return ResponseEntity.noContent().build();
+    public ResponseEntity<BaseResponse<QuotePaymentStatusResponse>> confirmQuoteCheckout(
+            @PathVariable String orderGuid,
+            @Valid @RequestBody ConfirmQuoteCheckout request) {
+        return BaseResponse.ok(quoteOrderPayment.confirm(orderGuid, request.sessionId()));
     }
 
     public record ConfirmQuoteCheckout(@NotBlank @Size(max = 255) String sessionId) {}
@@ -84,7 +112,19 @@ public class PaymentController {
     public ResponseEntity<BaseResponse<CheckoutSessionResponse>> createCheckoutSession(
             @RequestBody CreateCheckoutSessionRequest request
     ) {
-        return BaseResponse.ok(paymentService.createCheckoutSession(request));
+        return BaseResponse.ok(cartCheckout.createSession(request));
+    }
+
+    @Operation(
+            summary = "Opções de pagamento do checkout (Pix / Cartão)",
+            description = "Recalcula no servidor o subtotal (banco), o frete (cotação Melhor Envio) e o total final de cada método com a taxa de processamento repassada, e informa se o Pix está liberado pelas regras antifraude do vendedor."
+    )
+    @JwtAuthenticated
+    @PostMapping("/checkout/options")
+    public ResponseEntity<BaseResponse<CheckoutOptionsResponse>> checkoutOptions(
+            @RequestBody CreateCheckoutSessionRequest request
+    ) {
+        return BaseResponse.ok(cartCheckout.options(request));
     }
 
     @Operation(
@@ -102,7 +142,52 @@ public class PaymentController {
     public ResponseEntity<BaseResponse<CompleteCheckoutResponse>> completeCheckout(
             @RequestBody CompleteCheckoutRequest request
     ) {
+        CompleteCheckoutResponse cartResult = cartCheckout.complete(request);
+        if (cartResult != null) {
+            return BaseResponse.ok(cartResult);
+        }
+        // Fluxo legado (pedido criado só após o pagamento): permitido apenas sem Stripe configurada.
+        if (StringUtils.hasText(stripe.getSecretKey())) {
+            throw new BadRequestException(MessageCd.VALIDATION_ERROR);
+        }
         return BaseResponse.ok(paymentService.completeCartCheckout(request));
+    }
+
+    @Operation(
+            summary = "Webhook Stripe Connect (contas conectadas)",
+            description = "Recebe eventos das contas conectadas: confirmação/expiração/falha das Checkout Sessions do carrinho (Direct Charges, incluindo Pix assíncrono) e `account.updated`."
+    )
+    @SkipAuth
+    @PostMapping("/webhook/connect")
+    public ResponseEntity<String> handleStripeConnectWebhook(
+            @RequestBody String payload,
+            @RequestHeader(value = "Stripe-Signature", required = false) String sigHeader
+    ) {
+        if (!StringUtils.hasText(stripe.getConnectWebhookSecret())) return ResponseEntity.status(503).build();
+        if (!StringUtils.hasText(sigHeader)) return ResponseEntity.badRequest().build();
+        Event event;
+        try {
+            event = Webhook.constructEvent(payload, sigHeader, stripe.getConnectWebhookSecret());
+        } catch (SignatureVerificationException | RuntimeException ex) {
+            return ResponseEntity.badRequest().build();
+        }
+        String type = event.getType();
+        if (type != null && type.startsWith("checkout.session.")) {
+            if (!(event.getDataObjectDeserializer().getObject().orElse(null) instanceof Session session)) {
+                return ResponseEntity.status(503).build();
+            }
+            Map<String, String> metadata = session.getMetadata() == null ? Map.of() : session.getMetadata();
+            if (QuoteOrderPaymentService.FLOW_QUOTE.equals(metadata.get(QuoteOrderPaymentService.FLOW_METADATA_KEY))) {
+                quoteOrderPayment.handleConnectSessionEvent(type, session, event.getAccount());
+            } else {
+                cartCheckout.handleConnectSessionEvent(type, session, event.getAccount());
+            }
+        } else if ("account.updated".equals(type)) {
+            if (event.getDataObjectDeserializer().getObject().orElse(null) instanceof Account account) {
+                connectOnboarding.syncAccount(account);
+            }
+        }
+        return ResponseEntity.ok("received");
     }
 
     @Operation(

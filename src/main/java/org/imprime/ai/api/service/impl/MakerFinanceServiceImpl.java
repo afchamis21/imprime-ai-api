@@ -453,18 +453,26 @@ public class MakerFinanceServiceImpl implements MakerFinanceService {
             OrderStatusCd orderStatus = latestStatus.getStatusCd();
             BigDecimal orderAmount = nonNegative(order.getOrderTotal());
             boolean alreadyRecordedSale = order.getId() != null && recordedSaleOrderIds.contains(order.getId());
+            // Checkout do carrinho (Stripe Connect — Direct Charges): o valor já é liquidado pela Stripe direto na
+            // conta conectada do maker. Não pode compor o saldo sacável via PIX manual (evita pagamento em dobro).
+            boolean settledByStripeConnect = order.getPaymentMethod() != null;
+            if (settledByStripeConnect && order.getPaymentConfirmedAt() == null) {
+                continue; // checkout ainda não pago
+            }
 
             if (OrderStatusCd.COMPLETED.equals(orderStatus)) {
                 completedOrdersCount++;
                 if (!alreadyRecordedSale) {
-                    settledSalesTotal = settledSalesTotal.add(orderAmount);
+                    if (!settledByStripeConnect) {
+                        settledSalesTotal = settledSalesTotal.add(orderAmount);
+                    }
                     YearMonth orderMonth = toYearMonth(
                             order.getUpdateDt() != null ? order.getUpdateDt() : order.getCreateDt(),
                             currentMonth
                     );
                     revenueByMonth.merge(orderMonth, orderAmount, BigDecimal::add);
                 }
-            } else if (PENDING_ORDER_STATUSES.contains(orderStatus) && !alreadyRecordedSale) {
+            } else if (PENDING_ORDER_STATUSES.contains(orderStatus) && !alreadyRecordedSale && !settledByStripeConnect) {
                 pendingTotal = pendingTotal.add(orderAmount);
             }
         }

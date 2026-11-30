@@ -143,6 +143,26 @@ public class Company extends Auditable {
     @Column(name = "PIX_KEY", length = 140)
     private String pixKey;
 
+    /** Conta conectada Stripe (Connect Standard) usada nas Direct Charges do carrinho. */
+    @Column(name = "STRIPE_ACCOUNT_ID", length = 64)
+    private String stripeAccountId;
+
+    @Column(name = "STRIPE_CHARGES_ENABLED", nullable = false)
+    private Boolean stripeChargesEnabled = Boolean.FALSE;
+
+    @Column(name = "STRIPE_PAYOUTS_ENABLED", nullable = false)
+    private Boolean stripePayoutsEnabled = Boolean.FALSE;
+
+    @Column(name = "STRIPE_ACCOUNT_SYNCED_AT")
+    private java.time.Instant stripeAccountSyncedAt;
+
+    /** Pausa manual de vendas (ex.: aplicada pelo admin por atraso recorrente de postagem). */
+    @Column(name = "SALES_PAUSED_AT")
+    private java.time.Instant salesPausedAt;
+
+    @Column(name = "SALES_PAUSED_REASON", length = 300)
+    private String salesPausedReason;
+
     @Column(name = "KWH_RATE", precision = 10, scale = 4)
     private BigDecimal kwhRate;
 

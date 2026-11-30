@@ -22,6 +22,8 @@ import org.imprime.ai.api.http.response.maker.PayoutResponse;
 import org.imprime.ai.api.model.enums.FinanceTransactionStatus;
 import org.imprime.ai.api.model.enums.FinanceTransactionType;
 import org.imprime.ai.api.service.MakerFinanceService;
+import org.imprime.ai.api.http.response.maker.StripeConnectStatusResponse;
+import org.imprime.ai.api.service.payment.StripeConnectOnboardingService;
 import org.springdoc.core.annotations.ParameterObject;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.web.PageableDefault;
@@ -38,6 +40,7 @@ import java.time.LocalDate;
 @Tag(name = "Maker — Finanças e Repasses", description = "Resumo financeiro, extrato paginado, saques via PIX idempotentes, despesas operacionais e tarifas")
 public class MakerFinanceController {
     private final MakerFinanceService makerFinanceService;
+    private final StripeConnectOnboardingService stripeConnectOnboardingService;
 
     @Operation(
             summary = "Obter resumo financeiro do estúdio",
@@ -125,5 +128,23 @@ public class MakerFinanceController {
     public ResponseEntity<BaseResponse<FinanceRatesResponse>> updateRates(
             @Valid @RequestBody UpdateFinanceRatesRequest request) {
         return BaseResponse.ok(makerFinanceService.updateRates(request));
+    }
+
+    @Operation(
+            summary = "Iniciar/continuar cadastro no Stripe Connect",
+            description = "Cria a conta conectada (Standard, BR) se necessário e retorna o link de onboarding hospedado pela Stripe. Necessário para receber pagamentos do carrinho (Direct Charges)."
+    )
+    @PostMapping("/stripe/onboarding")
+    public ResponseEntity<BaseResponse<StripeConnectStatusResponse>> startStripeOnboarding() {
+        return BaseResponse.ok(stripeConnectOnboardingService.startOnboarding());
+    }
+
+    @Operation(
+            summary = "Consultar situação da conta Stripe Connect",
+            description = "Sincroniza com a Stripe e retorna se a conta conectada pode receber cobranças e repasses."
+    )
+    @GetMapping("/stripe/status")
+    public ResponseEntity<BaseResponse<StripeConnectStatusResponse>> getStripeStatus() {
+        return BaseResponse.ok(stripeConnectOnboardingService.refreshStatus());
     }
 }

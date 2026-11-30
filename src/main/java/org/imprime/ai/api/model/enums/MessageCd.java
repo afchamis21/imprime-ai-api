@@ -212,7 +212,19 @@ public enum MessageCd implements CodeAttribute {
     //endregion
 
     //region In-app Notifications
-    NOTIFICATION_NOT_FOUND("NTF_001");
+    NOTIFICATION_NOT_FOUND("NTF_001"),
+    //endregion
+
+    //region Cart Checkout (Stripe Connect)
+    CHECKOUT_SINGLE_SELLER_REQUIRED("PAY_001"),
+    SELLER_PAYMENTS_DISABLED("PAY_002"),
+    SELLER_SALES_PAUSED("PAY_003"),
+    SELLER_OPEN_ORDER_LIMIT_REACHED("PAY_004"),
+    PIX_NOT_ELIGIBLE("PAY_005"),
+    INVALID_PAYMENT_METHOD("PAY_006"),
+    SHIPPING_QUOTE_INVALID("PAY_007"),
+    CHECKOUT_OWN_STORE("PAY_008"),
+    CHECKOUT_ITEM_UNAVAILABLE("PAY_009");
     //endregion
     private final String code;
 

@@ -7,7 +7,9 @@ import jakarta.mail.internet.MimeMessage;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.imprime.ai.api.notification.config.NotificationProperties;
+import org.springframework.boot.autoconfigure.condition.AnyNestedCondition;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.annotation.Conditional;
 import org.springframework.mail.MailAuthenticationException;
 import org.springframework.mail.MailException;
 import org.springframework.mail.MailParseException;
@@ -23,13 +25,27 @@ import java.nio.charset.StandardCharsets;
  */
 @Slf4j
 @Component
-@ConditionalOnProperty(prefix = "imprime.ai.notification.mail", name = "provider", havingValue = "smtp")
+@Conditional(SmtpEmailGateway.MailpitCondition.class)
 @RequiredArgsConstructor
 public class SmtpEmailGateway implements EmailGateway {
     private static final String PROVIDER = "SMTP_MAILPIT";
 
     private final JavaMailSender mailSender;
     private final NotificationProperties properties;
+
+    static class MailpitCondition extends AnyNestedCondition {
+        MailpitCondition() {
+            super(ConfigurationPhase.PARSE_CONFIGURATION);
+        }
+
+        @ConditionalOnProperty(prefix = "imprime.ai.notification.mail", name = "provider", havingValue = "mailpit")
+        static class MailpitProvider {
+        }
+
+        @ConditionalOnProperty(prefix = "imprime.ai.notification.mail", name = "provider", havingValue = "smtp")
+        static class SmtpProvider {
+        }
+    }
 
     @Override
     public EmailSendResult send(EmailMessage message) {
