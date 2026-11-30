@@ -26,6 +26,8 @@ import org.imprime.ai.api.service.ChatRestService;
 import org.springdoc.core.annotations.ParameterObject;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.web.PageableDefault;
+import org.springframework.http.CacheControl;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
@@ -92,6 +94,27 @@ public class ChatRestController {
             @PathVariable UUID chatId,
             @ParameterObject @PageableDefault(size = 50) Pageable pageable) {
         return BaseResponse.ok(chatRestService.listChatMessages(chatId, pageable));
+    }
+
+    @Operation(summary = "Obter a miniatura do modelo anexada a uma mensagem")
+    @GetMapping(value = "/{chatId}/messages/{messageGuid}/model-thumbnail", produces = MediaType.IMAGE_PNG_VALUE)
+    public ResponseEntity<byte[]> downloadMessageModelThumbnail(@PathVariable UUID chatId,
+                                                                 @PathVariable String messageGuid) {
+        return ResponseEntity.ok()
+                .contentType(MediaType.IMAGE_PNG)
+                .cacheControl(CacheControl.noStore())
+                .body(chatRestService.downloadMessageModelThumbnail(chatId, messageGuid));
+    }
+
+    @Operation(summary = "Consultar a prévia do pedido antes de enviar a primeira mensagem")
+    @GetMapping(value = "/draft/model-thumbnail", produces = MediaType.IMAGE_PNG_VALUE)
+    public ResponseEntity<byte[]> getDraftModelThumbnail(@RequestParam("orderGuid") String orderGuid) {
+        return chatRestService.findDraftModelThumbnail(orderGuid)
+                .map(image -> ResponseEntity.ok()
+                        .contentType(MediaType.IMAGE_PNG)
+                        .cacheControl(CacheControl.noStore())
+                        .body(image))
+                .orElseGet(() -> ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build());
     }
 
     @Operation(

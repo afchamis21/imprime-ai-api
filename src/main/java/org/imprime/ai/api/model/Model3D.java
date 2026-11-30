@@ -6,10 +6,12 @@ import lombok.Setter;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 import org.imprime.ai.api.model.base.Auditable;
+import org.imprime.ai.api.model.enums.ExternalCatalogSource;
 import org.imprime.ai.api.model.enums.FileFormat3D;
 import org.imprime.ai.api.model.enums.LicenseType;
 import org.imprime.ai.api.model.enums.MaterialType;
 import org.imprime.ai.api.model.enums.ModelModerationStatus;
+import org.imprime.ai.api.model.enums.SafeLicense;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -119,4 +121,37 @@ public class Model3D extends Auditable {
 
     @Column(name = "MODERATED_AT")
     private Instant moderatedAt;
+
+    // ── Proveniência do Importador de Acervo 3D (APIs externas) ──────────────
+    @Convert(converter = ExternalCatalogSource.Converter.class)
+    @Column(name = "SOURCE_PROVIDER", length = 30)
+    private ExternalCatalogSource sourceProvider;
+
+    @Column(name = "SOURCE_EXTERNAL_ID", length = 200)
+    private String sourceExternalId;
+
+    @Column(name = "SOURCE_URL", length = 1000)
+    private String sourceUrl;
+
+    @Column(name = "SOURCE_AUTHOR", length = 200)
+    private String sourceAuthor;
+
+    @Column(name = "SOURCE_AUTHOR_URL", length = 1000)
+    private String sourceAuthorUrl;
+
+    @Convert(converter = SafeLicense.Converter.class)
+    @Column(name = "SOURCE_LICENSE", length = 20)
+    private SafeLicense sourceLicense;
+
+    @Column(name = "SOURCE_LICENSE_RAW", length = 200)
+    private String sourceLicenseRaw;
+
+    @Column(name = "ATTRIBUTION_TEXT", columnDefinition = "text")
+    private String attributionText;
+
+    @Column(name = "SOURCE_IMPORTED_AT")
+    private Instant sourceImportedAt;
+
+    @Column(name = "LICENSE_VERIFIED_AT")
+    private Instant licenseVerifiedAt;
 }

@@ -14,6 +14,7 @@ import org.imprime.ai.api.model.enums.ChatRoleFilter;
 import org.imprime.ai.api.model.enums.NegotiationStatus;
 import org.springframework.data.domain.Pageable;
 
+import java.util.Optional;
 import java.util.UUID;
 
 public interface ChatRestService {
@@ -22,6 +23,10 @@ public interface ChatRestService {
     ChatDetailResponse getChatDetail(UUID chatId);
 
     PageResponse<MessageDTO> listChatMessages(UUID chatId, Pageable pageable);
+
+    byte[] downloadMessageModelThumbnail(UUID chatId, String messageGuid);
+
+    Optional<byte[]> findDraftModelThumbnail(String orderGuid);
 
     void markChatAsRead(UUID chatId);
 

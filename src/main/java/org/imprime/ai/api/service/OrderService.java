@@ -61,6 +61,7 @@ public class OrderService {
     private final MakerOrderComplianceService makerCompliance;
     private final ChatMessageRepository chatMessages;
     private final OrderUploadRequestService uploadRequests;
+    private final ModelThumbnailService modelThumbnailService;
 
     @Transactional
     public StartOrderResponse start(MultipartFile model, StartOrderRequest request) {
@@ -78,11 +79,18 @@ public class OrderService {
     @Transactional
     public StartOrderResponse start(List<MultipartFile> models, @Nullable String platesMetadataJson,
                                     StartOrderRequest request, @Nullable UUID requestId) {
+        return start(models, List.of(), platesMetadataJson, request, requestId);
+    }
+
+    @Transactional
+    public StartOrderResponse start(List<MultipartFile> models, List<MultipartFile> thumbnails,
+                                    @Nullable String platesMetadataJson, StartOrderRequest request,
+                                    @Nullable UUID requestId) {
         if (models == null || models.isEmpty()) {
             throw new BadRequestException(MessageCd.FILE_EMPTY);
         }
 
-        if (requestId == null) return createQuote(models, platesMetadataJson, request);
+        if (requestId == null) return createQuote(models, thumbnails, platesMetadataJson, request);
 
         long buyerId = ServiceContext.getUserOrThrow().getId();
         String existingGuid = uploadRequests.reserveOrReplay(buyerId, requestId, "START");
@@ -93,17 +101,18 @@ public class OrderService {
                     .orElseThrow(() -> new BadRequestException(MessageCd.INVALID_ADDRESS_GUID));
             return new StartOrderResponse(existingGuid, AddressDTO.from(address), getMakerOptions(existingGuid, 100));
         }
-        StartOrderResponse response = createQuote(models, platesMetadataJson, request);
+        StartOrderResponse response = createQuote(models, thumbnails, platesMetadataJson, request);
         uploadRequests.finish(buyerId, requestId, response.orderGuid());
         return response;
     }
 
     @Transactional
     public StartOrderResponse startQuoteDraft(String addressGuid) {
-        return createQuote(List.of(), null, new StartOrderRequest(addressGuid, null, null, null));
+        return createQuote(List.of(), List.of(), null, new StartOrderRequest(addressGuid, null, null, null));
     }
 
-    private StartOrderResponse createQuote(List<MultipartFile> models, String platesMetadataJson,
+    private StartOrderResponse createQuote(List<MultipartFile> models, List<MultipartFile> thumbnails,
+                                           String platesMetadataJson,
                                            StartOrderRequest request) {
         // Validate the address before storing files.
         Optional<Address> optionalAddress = addressService.findByGuid(request.addressGuid());
@@ -131,7 +140,7 @@ public class OrderService {
         Order order = new Order();
         order.setToAddressId(address.getId());
         order.setBuyerId(caller.getId());
-        List<OrderFileAsset> plateEntities = storeQuoteFiles(order, models, platesMetadata, request, 0);
+        List<OrderFileAsset> plateEntities = storeQuoteFiles(order, models, thumbnails, platesMetadata, request, 0);
 
         // 5.2 Create the Created Status
         orderStatusService.move(order, OrderStatusCd.CREATED);
@@ -178,11 +187,12 @@ public class OrderService {
             throw new BadRequestException(MessageCd.PRINT_FILE_INVALID);
         }
         int lastPlate = plates.stream().mapToInt(plate -> plate.getPlateNumber()).max().orElse(0);
-        storeQuoteFiles(order, files, List.of(), declaration, lastPlate);
+        storeQuoteFiles(order, files, List.of(), List.of(), declaration, lastPlate);
         if (requestId != null) uploadRequests.finish(order.getBuyerId(), requestId, orderGuid);
     }
 
     private List<OrderFileAsset> storeQuoteFiles(Order order, List<MultipartFile> models,
+                                                  List<MultipartFile> thumbnails,
                                                   List<OrderPlateMetadataRequest> platesMetadata,
                                                   StartOrderRequest request, int priorPlates) {
         Long declarationId = null;
@@ -231,7 +241,11 @@ public class OrderService {
             for (int i = 0; i < uploadedAssets.size(); i++) {
                 FileAsset asset = uploadedAssets.get(i);
                 OrderPlateMetadataRequest meta = i < platesMetadata.size() ? platesMetadata.get(i) : null;
-                plateEntities.add(buildOrderFileAsset(saved.getId(), asset, meta, priorPlates + i));
+                OrderFileAsset plate = buildOrderFileAsset(saved.getId(), asset, meta, priorPlates + i);
+                if (i < thumbnails.size() && thumbnails.get(i) != null) {
+                    plate.setThumbnailKey(modelThumbnailService.upload(asset, thumbnails.get(i)));
+                }
+                plateEntities.add(plate);
                 legalDocuments.recordOrderFileDeclaration(saved.getId(), asset.getId(), order.getBuyerId(),
                         declarationId, prohibitedItemsId, fileHashes.get(i));
             }
@@ -398,6 +412,21 @@ public class OrderService {
         return orderRepository.findOrderByGuid(guid);
     }
 
+    Optional<Order> findByGuidForUpdate(String guid) {
+        return orderRepository.findLockedByGuid(guid);
+    }
+
+    Optional<Long> findFirstThumbnailFileId(Long orderId) {
+        return orderFileAssetRepository
+                .findFirstByOrderIdAndStatusAndThumbnailKeyIsNotNullOrderByPlateNumberAscIdAsc(orderId, StatusCd.ACTIVE)
+                .map(OrderFileAsset::getId);
+    }
+
+    Optional<String> findThumbnailKey(Long orderId, Long orderFileId) {
+        return orderFileAssetRepository.findByIdAndOrderIdAndStatus(orderFileId, orderId, StatusCd.ACTIVE)
+                .map(OrderFileAsset::getThumbnailKey);
+    }
+
     @Transactional
     public OrderStatus acceptOffer(String orderGuid, BigDecimal offer, Company company) {
         return acceptOffer(orderGuid, offer, company, null, null, null);
@@ -468,6 +497,7 @@ public class OrderService {
                 OrderFileAsset copy = new OrderFileAsset();
                 copy.setOrderId(cloned.getId());
                 copy.setFileAssetId(src.getFileAssetId());
+                copy.setThumbnailKey(src.getThumbnailKey());
                 copy.setPlateNumber(src.getPlateNumber());
                 copy.setPlateName(src.getPlateName());
                 copy.setMaterial(src.getMaterial());

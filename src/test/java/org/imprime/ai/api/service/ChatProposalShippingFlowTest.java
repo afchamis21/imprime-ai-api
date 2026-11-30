@@ -135,7 +135,8 @@ class ChatProposalShippingFlowTest {
                 chatMessageRepository,
                 eventPublisher,
                 userService,
-                makerCompliance
+                makerCompliance,
+                mock(ModelThumbnailService.class)
         );
         ReflectionTestUtils.setField(chatService, "shippingQuoteRepository", shippingQuoteRepository);
         ReflectionTestUtils.setField(chatService, "addressRepository", addressRepository);
@@ -534,7 +535,8 @@ class ChatProposalShippingFlowTest {
                 mock(org.imprime.ai.api.validator.PrintFileValidator.class),
                 makerCompliance,
                 chatMessageRepository,
-                mock(OrderUploadRequestService.class)
+                mock(OrderUploadRequestService.class),
+                mock(ModelThumbnailService.class)
         );
 
         ChatMessage offerMsg = new ChatMessage();

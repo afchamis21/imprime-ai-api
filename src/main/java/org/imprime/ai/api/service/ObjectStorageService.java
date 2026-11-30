@@ -140,11 +140,7 @@ public class ObjectStorageService {
         if (asset == null || isBlank(asset.getAssetUrl())) {
             throw new IllegalArgumentException("FileAsset must have a valid assetUrl");
         }
-        Duration effectiveTtl = ttl != null && !ttl.isNegative() && !ttl.isZero()
-                ? ttl
-                : Duration.ofMinutes(15);
-        Instant expiresAt = Instant.now().plus(effectiveTtl);
-
+        Instant expiresAt = downloadUrlExpiration(ttl);
         String rawUrl = asset.getAssetUrl().trim();
         OciConfigProperties.ObjectStorageConfig storageConfig = properties.getObjectStorage();
         if (isHttpUrl(rawUrl)
@@ -155,7 +151,20 @@ public class ObjectStorageService {
             return new PresignedDownloadUrl(buildPublicObjectUrl(asset), expiresAt);
         }
 
-        ObjectStorageKey storageKey = ObjectStorageKey.of(asset);
+        return createReadPar(ObjectStorageKey.of(asset), expiresAt, storageConfig);
+    }
+
+    public PresignedDownloadUrl createPresignedDownloadUrl(ObjectStorageKey key, Duration ttl) {
+        return createReadPar(key, downloadUrlExpiration(ttl), properties.getObjectStorage());
+    }
+
+    private Instant downloadUrlExpiration(Duration ttl) {
+        Duration effectiveTtl = ttl != null && !ttl.isNegative() && !ttl.isZero() ? ttl : Duration.ofMinutes(15);
+        return Instant.now().plus(effectiveTtl);
+    }
+
+    private PresignedDownloadUrl createReadPar(
+            ObjectStorageKey storageKey, Instant expiresAt, OciConfigProperties.ObjectStorageConfig storageConfig) {
         String fullObjectName = buildFullObjectName(storageKey.getKey());
 
         try {
@@ -181,7 +190,7 @@ public class ObjectStorageService {
                     : expiresAt;
             return new PresignedDownloadUrl(url, parExpiresAt);
         } catch (Exception e) {
-            log.error("Failed to create OCI preauthenticated download URL for asset [{}]", asset.getGuid(), e);
+            log.error("Failed to create OCI preauthenticated download URL for object [{}]", storageKey, e);
             throw new BadGatewayException(MessageCd.BAD_GATEWAY);
         }
     }
@@ -220,7 +229,7 @@ public class ObjectStorageService {
                 String[] location = uri.getPath().substring(prefix.length()).split("/o/", 2);
                 if (location.length == 2 && !location[1].isBlank()
                         && ("models".equals(location[0]) || location[0].equals(config.getOrderModelsBucket()))) {
-                    return downloadObject(asset, config, location[0], location[1]);
+                    return downloadObject(config, location[0], location[1]);
                 }
             }
         } catch (IllegalArgumentException ex) {
@@ -244,17 +253,20 @@ public class ObjectStorageService {
             }
         }
 
+        return downloadBytes(ObjectStorageKey.of(asset));
+    }
+
+    public byte[] downloadBytes(ObjectStorageKey storageKey) {
         OciConfigProperties.ObjectStorageConfig storageConfig = properties.getObjectStorage();
         if (objectStorage == null || storageConfig == null || isBlank(storageConfig.getNamespace())) {
-            log.error("OCI ObjectStorage is not configured to download asset [{}]", asset.getGuid());
+            log.error("OCI ObjectStorage is not configured to download object [{}]", storageKey);
             throw new BadGatewayException(MessageCd.BAD_GATEWAY);
         }
 
-        ObjectStorageKey storageKey = ObjectStorageKey.of(asset);
-        return downloadObject(asset, storageConfig, storageKey.getBucket(), buildFullObjectName(storageKey.getKey()));
+        return downloadObject(storageConfig, storageKey.getBucket(), buildFullObjectName(storageKey.getKey()));
     }
 
-    private byte[] downloadObject(FileAsset asset, OciConfigProperties.ObjectStorageConfig storageConfig,
+    private byte[] downloadObject(OciConfigProperties.ObjectStorageConfig storageConfig,
                                   String bucket, String objectName) {
         if (objectStorage == null || storageConfig == null) throw new BadGatewayException(MessageCd.BAD_GATEWAY);
         GetObjectRequest request = GetObjectRequest.builder()
@@ -269,7 +281,7 @@ public class ObjectStorageService {
                 return stream.readAllBytes();
             }
         } catch (Exception e) {
-            log.error("Failed to download OCI Object Storage asset [{}]", asset.getGuid(), e);
+            log.error("Failed to download OCI Object Storage object [{}]", objectName, e);
             throw new BadGatewayException(MessageCd.BAD_GATEWAY);
         }
     }

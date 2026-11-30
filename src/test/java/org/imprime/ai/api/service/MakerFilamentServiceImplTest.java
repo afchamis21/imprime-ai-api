@@ -11,6 +11,7 @@ import org.imprime.ai.api.model.enums.MaterialType;
 import org.imprime.ai.api.model.enums.StatusCd;
 import org.imprime.ai.api.model.enums.StockAdjustmentReason;
 import org.imprime.ai.api.model.exception.BadRequestException;
+import org.imprime.ai.api.notification.event.FilamentLowStockNotificationEvent;
 import org.imprime.ai.api.repo.db.FilamentCatalogRepository;
 import org.imprime.ai.api.repo.db.FilamentRepository;
 import org.imprime.ai.api.repo.db.FilamentStockMovementRepository;
@@ -22,7 +23,9 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.math.BigDecimal;
 import java.util.List;
@@ -161,5 +164,36 @@ class MakerFilamentServiceImplTest {
         verify(movementRepository).save(movCaptor.capture());
         assertEquals(new BigDecimal("-90.00"), movCaptor.getValue().getDeltaGrams());
         assertEquals(90L, movCaptor.getValue().getPrintQueueItemId());
+    }
+
+    @Test
+    void consumePublishesLowStockOnlyWhenCrossingThreshold() {
+        ApplicationEventPublisher publisher = mock(ApplicationEventPublisher.class);
+        ReflectionTestUtils.setField(service, "eventPublisher", publisher);
+
+        Filament filament = new Filament();
+        filament.setId(3L);
+        filament.setGuid("f-3");
+        filament.setCompanyId(10L);
+        filament.setName("PLA Silk");
+        filament.setMaterial(MaterialType.PLA);
+        filament.setColorName("Dourado");
+        filament.setStock(new BigDecimal("300.00"));
+        filament.setLowStockThresholdGrams(new BigDecimal("250.00"));
+        filament.setStatus(StatusCd.ACTIVE);
+        when(filamentRepository.findById(3L)).thenReturn(Optional.of(filament));
+        when(filamentRepository.save(any(Filament.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        // 300 -> 200: cruza o limite de 250 g
+        service.consumeStockForPrint(3L, new BigDecimal("100.00"), StockAdjustmentReason.PRINT_CONSUMPTION, 1L, "Job 1");
+        // 200 -> 150: já estava abaixo, não deve repetir o alerta
+        service.consumeStockForPrint(3L, new BigDecimal("50.00"), StockAdjustmentReason.PRINT_CONSUMPTION, 2L, "Job 2");
+
+        ArgumentCaptor<FilamentLowStockNotificationEvent> captor =
+                ArgumentCaptor.forClass(FilamentLowStockNotificationEvent.class);
+        verify(publisher, times(1)).publishEvent(captor.capture());
+        assertEquals("f-3", captor.getValue().filamentGuid());
+        assertEquals(10L, captor.getValue().companyId());
+        assertEquals(new BigDecimal("200.00"), captor.getValue().stockGrams());
     }
 }

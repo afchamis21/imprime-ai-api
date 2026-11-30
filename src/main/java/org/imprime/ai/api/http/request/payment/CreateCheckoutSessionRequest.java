@@ -35,13 +35,23 @@ public record CreateCheckoutSessionRequest(
         @Schema(description = "URL de redirecionamento caso o usuário cancele o checkout")
         String cancelUrl,
         @Schema(description = "GUIDs das cotações Melhor Envio selecionadas no checkout")
-        List<String> shippingQuoteGuids
+        List<String> shippingQuoteGuids,
+        @Schema(description = "Método de pagamento escolhido no carrinho: `pix` ou `card`", example = "pix")
+        String paymentMethod
 ) {
     public CreateCheckoutSessionRequest(List<CheckoutItemRequest> items, String addressGuid, AddressDTO shippingAddress,
                                        String customerName, String customerEmail, String customerPhone, String notes,
                                        String currency, BigDecimal subtotal, BigDecimal shippingCost, BigDecimal totalAmount,
                                        String successUrl, String cancelUrl) {
         this(items, addressGuid, shippingAddress, customerName, customerEmail, customerPhone, notes, currency,
-                subtotal, shippingCost, totalAmount, successUrl, cancelUrl, List.of());
+                subtotal, shippingCost, totalAmount, successUrl, cancelUrl, List.of(), null);
+    }
+
+    public CreateCheckoutSessionRequest(List<CheckoutItemRequest> items, String addressGuid, AddressDTO shippingAddress,
+                                       String customerName, String customerEmail, String customerPhone, String notes,
+                                       String currency, BigDecimal subtotal, BigDecimal shippingCost, BigDecimal totalAmount,
+                                       String successUrl, String cancelUrl, List<String> shippingQuoteGuids) {
+        this(items, addressGuid, shippingAddress, customerName, customerEmail, customerPhone, notes, currency,
+                subtotal, shippingCost, totalAmount, successUrl, cancelUrl, shippingQuoteGuids, null);
     }
 }

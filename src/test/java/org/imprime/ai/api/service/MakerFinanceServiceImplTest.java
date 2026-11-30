@@ -418,6 +418,42 @@ class MakerFinanceServiceImplTest {
         assertEquals(new BigDecimal("0.00"), summary.availableBalance());
     }
 
+    @Test
+    void getSummaryExcludesStripeConnectCartOrdersFromWithdrawableBalance() {
+        Order legacyCompleted = new Order();
+        legacyCompleted.setId(301L);
+        legacyCompleted.setOrderTotal(new BigDecimal("100.00"));
+
+        Order connectCompleted = new Order();
+        connectCompleted.setId(302L);
+        connectCompleted.setOrderTotal(new BigDecimal("104.56"));
+        connectCompleted.setPaymentMethod("card");
+        connectCompleted.setPaymentConfirmedAt(java.time.Instant.now());
+
+        Order connectInProduction = new Order();
+        connectInProduction.setId(303L);
+        connectInProduction.setOrderTotal(new BigDecimal("70.84"));
+        connectInProduction.setPaymentMethod("pix");
+        connectInProduction.setPaymentConfirmedAt(java.time.Instant.now());
+
+        when(makerCompanyResolver.requireActiveMakerCompany()).thenReturn(company);
+        when(financeTransactionRepository.findAllByCompanyIdAndStatusOrderByTransactionDateDescCreateDtDesc(10L, StatusCd.ACTIVE))
+                .thenReturn(List.of());
+        when(orderRepository.findAllByVendorIdAndStatusOrderByCreateDtDesc(10L, StatusCd.ACTIVE))
+                .thenReturn(List.of(legacyCompleted, connectCompleted, connectInProduction));
+        when(orderStatusService.findLatest(legacyCompleted)).thenReturn(statusOf(OrderStatusCd.COMPLETED));
+        when(orderStatusService.findLatest(connectCompleted)).thenReturn(statusOf(OrderStatusCd.COMPLETED));
+        when(orderStatusService.findLatest(connectInProduction)).thenReturn(statusOf(OrderStatusCd.IN_PRODUCTION));
+        when(printQueueItemRepository.findAllByCompanyIdAndStatusOrderByPositionAscCreateDtAsc(10L, StatusCd.ACTIVE))
+                .thenReturn(List.of());
+
+        MakerFinanceSummaryResponse summary = service.getSummary();
+
+        // Direct Charges já foram pagas pela Stripe na conta do maker: não podem ser sacadas de novo via PIX.
+        assertEquals(new BigDecimal("100.00"), summary.availableBalance());
+        assertEquals(new BigDecimal("0.00"), summary.pendingBalance());
+    }
+
     private MakerFinanceTransaction tx(
             String guid,
             Long orderId,

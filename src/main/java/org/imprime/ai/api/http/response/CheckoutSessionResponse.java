@@ -15,6 +15,16 @@ public record CheckoutSessionResponse(
         @Schema(description = "Valor total cobrado na sessão", example = "138.70")
         BigDecimal totalAmount,
         @Schema(description = "Moeda utilizada na sessão", example = "brl")
-        String currency
+        String currency,
+        @Schema(description = "GUID do pedido criado aguardando pagamento (checkout do carrinho)")
+        String orderGuid,
+        @Schema(description = "Método de pagamento travado na sessão (`pix` ou `card`)", example = "pix")
+        String paymentMethod,
+        @Schema(description = "Resumo financeiro recalculado no servidor (checkout do carrinho)")
+        CheckoutBreakdownResponse breakdown
 ) {
+    public CheckoutSessionResponse(String sessionId, String checkoutUrl, String status, BigDecimal totalAmount,
+                                   String currency) {
+        this(sessionId, checkoutUrl, status, totalAmount, currency, null, null, null);
+    }
 }

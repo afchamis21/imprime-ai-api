@@ -23,7 +23,10 @@ import org.imprime.ai.api.repo.db.FilamentRepository;
 import org.imprime.ai.api.repo.db.FilamentStockMovementRepository;
 import org.imprime.ai.api.service.MakerCompanyResolver;
 import org.imprime.ai.api.service.MakerFilamentService;
+import org.imprime.ai.api.notification.event.FilamentLowStockNotificationEvent;
 import org.imprime.ai.api.util.PageUtils;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
@@ -48,6 +51,9 @@ public class MakerFilamentServiceImpl implements MakerFilamentService {
     private final FilamentRepository filamentRepository;
     private final FilamentStockMovementRepository movementRepository;
     private final FilamentCatalogRepository filamentCatalogRepository;
+
+    @Autowired(required = false)
+    private ApplicationEventPublisher eventPublisher;
 
     @Override
     public PageResponse<FilamentResponse> listFilaments(
@@ -230,6 +236,7 @@ public class MakerFilamentServiceImpl implements MakerFilamentService {
                 null,
                 request.notes()
         );
+        publishLowStockIfCrossed(saved, current, nextBalance);
 
         return toResponse(saved);
     }
@@ -272,7 +279,37 @@ public class MakerFilamentServiceImpl implements MakerFilamentService {
                             queueItemId,
                             notes
                     );
+                    publishLowStockIfCrossed(saved, current, nextBalance);
                 });
+    }
+
+    /**
+     * Notifica o maker apenas quando o saldo cruza o limite para baixo, evitando alertas repetidos
+     * a cada consumo enquanto o estoque já está abaixo do limite.
+     */
+    private void publishLowStockIfCrossed(Filament filament, BigDecimal previous, BigDecimal next) {
+        if (eventPublisher == null || filament == null || previous == null || next == null) {
+            return;
+        }
+        BigDecimal threshold = filament.getLowStockThresholdGrams() != null
+                ? filament.getLowStockThresholdGrams()
+                : DEFAULT_LOW_STOCK_THRESHOLD;
+        if (threshold.signum() <= 0) {
+            return;
+        }
+        boolean crossed = previous.compareTo(threshold) > 0 && next.compareTo(threshold) <= 0;
+        if (!crossed) {
+            return;
+        }
+        eventPublisher.publishEvent(new FilamentLowStockNotificationEvent(
+                filament.getGuid(),
+                filament.getCompanyId(),
+                filament.getName(),
+                filament.getMaterial() != null ? filament.getMaterial().name() : null,
+                filament.getColorName(),
+                next,
+                threshold
+        ));
     }
 
     private Filament requireOwnedFilament(String filamentGuid, Company company) {

@@ -103,7 +103,15 @@ public final class ObjectStorageKey {
     }
 
     public static ObjectStorageKey of(FileAsset fileAsset) {
-        String assetUrl = fileAsset.getAssetUrl();
+        return of(fileAsset.getAssetUrl(), fileAsset.getAssetType());
+    }
+
+    public static ObjectStorageKey modelThumbnail(FileAsset model) {
+        ObjectStorageKey original = of(model);
+        return new ObjectStorageKey(original.key + ".thumbnail.png", original.bucket, FileAsset.AssetType.IMAGE);
+    }
+
+    public static ObjectStorageKey of(String assetUrl, FileAsset.AssetType assetType) {
 
         int separatorIndex = assetUrl.indexOf('/');
 
@@ -119,7 +127,7 @@ public final class ObjectStorageKey {
         return new ObjectStorageKey(
                 key,
                 bucket,
-                fileAsset.getAssetType()
+                assetType
         );
     }
 

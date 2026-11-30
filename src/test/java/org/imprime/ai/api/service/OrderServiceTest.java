@@ -26,6 +26,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.mock.web.MockMultipartFile;
 
 import java.math.BigDecimal;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 
@@ -42,6 +43,8 @@ class OrderServiceTest {
     private CompanyService companyService;
     @Mock
     private FileAssetService fileAssetService;
+    @Mock
+    private ModelThumbnailService modelThumbnailService;
     @Mock
     private OrderRepository orderRepository;
     @Mock
@@ -67,7 +70,8 @@ class OrderServiceTest {
                 mock(org.imprime.ai.api.validator.PrintFileValidator.class),
                 mock(MakerOrderComplianceService.class),
                 mock(org.imprime.ai.api.repo.db.ChatMessageRepository.class),
-                mock(OrderUploadRequestService.class)
+                mock(OrderUploadRequestService.class),
+                modelThumbnailService
         );
 
         buyer = new User();
@@ -94,9 +98,10 @@ class OrderServiceTest {
     }
 
     @Test
-    void startWithMultiplePlatesUploadsAllFilesAndPersistsOrderFileAssets() {
+    void startWithMultiplePlatesPersistsThumbnailForTheMatchingFile() {
         MockMultipartFile file1 = new MockMultipartFile("file", "mesa1.stl", "model/stl", "stl-1".getBytes());
         MockMultipartFile file2 = new MockMultipartFile("file", "mesa2.stl", "model/stl", "stl-2".getBytes());
+        MockMultipartFile thumbnail = new MockMultipartFile("thumbnail-1", "preview.png", "image/png", new byte[] {1});
 
         FileAsset asset1 = new FileAsset();
         asset1.setId(501L);
@@ -118,6 +123,8 @@ class OrderServiceTest {
         when(addressService.findByGuid("addr-guid-10")).thenReturn(Optional.of(address));
         when(fileAssetService.uploadOrderModel(file1)).thenReturn(asset1);
         when(fileAssetService.uploadOrderModel(file2)).thenReturn(asset2);
+        String thumbnailKey = "models/buyer-guid/model.stl.thumbnail.png";
+        when(modelThumbnailService.upload(asset2, thumbnail)).thenReturn(thumbnailKey);
         when(orderRepository.save(any(Order.class))).thenAnswer(inv -> {
             Order o = inv.getArgument(0);
             o.setId(900L);
@@ -129,8 +136,10 @@ class OrderServiceTest {
 
         StartOrderResponse response = orderService.start(
                 List.of(file1, file2),
+                Arrays.asList(null, thumbnail),
                 metadataJson,
-                new StartOrderRequest("addr-guid-10", true, "v1", "v1")
+                new StartOrderRequest("addr-guid-10", true, "v1", "v1"),
+                null
         );
 
         assertEquals("order-guid-900", response.orderGuid());
@@ -147,6 +156,7 @@ class OrderServiceTest {
         assertEquals(2, savedPlates.size());
 
         assertEquals(501L, savedPlates.get(0).getFileAssetId());
+        assertNull(savedPlates.get(0).getThumbnailKey());
         assertEquals("Mesa Principal", savedPlates.get(0).getPlateName());
         assertEquals("PLA", savedPlates.get(0).getMaterial());
         assertEquals(20, savedPlates.get(0).getInfillPercent());
@@ -167,6 +177,7 @@ class OrderServiceTest {
         assertEquals(new BigDecimal("42.90"), savedPlates.get(0).getEstimatedPriceBrl());
 
         assertEquals(502L, savedPlates.get(1).getFileAssetId());
+        assertEquals(thumbnailKey, savedPlates.get(1).getThumbnailKey());
         assertEquals("Mesa Tampa", savedPlates.get(1).getPlateName());
         assertEquals("PETG", savedPlates.get(1).getMaterial());
         assertEquals(1.25, savedPlates.get(1).getScaleX());

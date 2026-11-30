@@ -66,8 +66,9 @@ public class MakerArchiveController {
             @RequestParam(required = false) MaterialType material,
             @Parameter(description = "Filtrar por GUID do projeto associado")
             @RequestParam(required = false) String projectGuid,
+            @RequestParam(defaultValue = "true") boolean includeThumbnails,
             @ParameterObject @PageableDefault(size = 20) Pageable pageable) {
-        return BaseResponse.ok(makerArchiveService.listFiles(q, format, material, projectGuid, pageable));
+        return BaseResponse.ok(makerArchiveService.listFiles(q, format, material, projectGuid, includeThumbnails, pageable));
     }
 
     @Operation(
@@ -128,11 +129,13 @@ public class MakerArchiveController {
     })
     @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseEntity<BaseResponse<ArchiveFileResponse>> uploadArchiveFile(
-            @Parameter(description = "Arquivo 3D/fatiado (.stl, .3mf, .gcode, .obj)", required = true)
+            @Parameter(description = "Arquivo 3D/fatiado (.stl, .3mf, .gcode, .obj, .glb, .gltf)", required = true)
             @RequestPart("file") MultipartFile file,
             @Parameter(description = "Metadados técnicos do arquivo", required = true)
-            @RequestPart("metadata") @Valid CreateArchiveFileRequest metadata) {
-        return BaseResponse.created(makerArchiveService.uploadArchiveFile(file, metadata));
+            @RequestPart("metadata") @Valid CreateArchiveFileRequest metadata,
+            @Parameter(description = "Miniatura PNG opcional")
+            @RequestPart(value = "thumbnail", required = false) MultipartFile thumbnail) {
+        return BaseResponse.created(makerArchiveService.uploadArchiveFile(file, metadata, thumbnail));
     }
 
     @Operation(

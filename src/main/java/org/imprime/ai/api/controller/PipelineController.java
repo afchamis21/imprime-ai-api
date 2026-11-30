@@ -17,9 +17,11 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.multipart.MultipartHttpServletRequest;
 
 import java.util.List;
 import java.util.UUID;
+import java.util.stream.IntStream;
 
 @RestController
 @RequiredArgsConstructor
@@ -38,7 +40,7 @@ public class PipelineController {
     //     - Retornar lista à UI
     @Operation(
             summary = "Iniciar pedido com upload de modelo 3D",
-            description = "Recebe o arquivo do modelo 3D (`.stl` ou `.3mf`) e o `addressGuid` de entrega do cliente, armazena o modelo no Object Storage, cria o pedido com status inicial `QUOTING` e retorna os Makers próximos."
+            description = "Recebe o arquivo do modelo 3D (`.stl` ou `.3mf`) e o `addressGuid` de entrega do cliente, aceita um PNG opcional por arquivo nos campos `thumbnail-0`, `thumbnail-1` etc., armazena o modelo no Object Storage, cria o pedido com status inicial `QUOTING` e retorna os Makers próximos."
     )
     @ApiResponses(value = {
             @ApiResponse(responseCode = "200", description = "Pedido iniciado com sucesso e lista de Makers retornada"),
@@ -57,8 +59,12 @@ public class PipelineController {
             @RequestParam(required = false) Boolean rightsDeclared,
             @RequestParam(required = false) String declarationVersion,
             @RequestParam(required = false) String prohibitedItemsVersion,
-            @RequestHeader(name = "Idempotency-Key", required = false) UUID requestId) {
-        return BaseResponse.ok(orderService.start(files, platesMetadata,
+            @RequestHeader(name = "Idempotency-Key", required = false) UUID requestId,
+            MultipartHttpServletRequest multipart) {
+        List<MultipartFile> thumbnails = IntStream.range(0, files.size())
+                .mapToObj(index -> multipart.getFile("thumbnail-" + index))
+                .toList();
+        return BaseResponse.ok(orderService.start(files, thumbnails, platesMetadata,
                 new StartOrderRequest(addressGuid, rightsDeclared, declarationVersion, prohibitedItemsVersion), requestId));
     }
 

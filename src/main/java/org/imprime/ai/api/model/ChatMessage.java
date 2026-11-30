@@ -28,6 +28,9 @@ public class ChatMessage extends Auditable {
 
     private String content;
 
+    @Column(name = "THUMBNAIL_ORDER_FILE_ID")
+    private Long thumbnailOrderFileId;
+
     @Convert(converter = MessageType.Converter.class)
     private MessageType type;
 
