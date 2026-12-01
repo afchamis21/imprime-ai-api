@@ -22,8 +22,13 @@ import org.imprime.ai.api.http.response.maker.PayoutResponse;
 import org.imprime.ai.api.model.enums.FinanceTransactionStatus;
 import org.imprime.ai.api.model.enums.FinanceTransactionType;
 import org.imprime.ai.api.service.MakerFinanceService;
+import org.imprime.ai.api.http.request.payment.SellerFinancialRegistration;
+import org.imprime.ai.api.service.payment.SellerFinancialAccountService;
+import org.imprime.ai.api.service.payment.SellerFinancialAccountService.FinancialStatus;
 import org.imprime.ai.api.http.response.maker.StripeConnectStatusResponse;
 import org.imprime.ai.api.service.payment.StripeConnectOnboardingService;
+import org.imprime.ai.api.service.payment.MakerSalesReadinessService;
+import org.imprime.ai.api.http.response.maker.SalesReadinessResponse;
 import org.springdoc.core.annotations.ParameterObject;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.web.PageableDefault;
@@ -32,6 +37,10 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.LocalDate;
+import java.util.List;
+import org.imprime.ai.api.service.payment.PaymentProvider.OnboardingDocument;
+import org.springframework.http.MediaType;
+import org.springframework.web.multipart.MultipartFile;
 
 @RestController
 @RequiredArgsConstructor
@@ -41,6 +50,31 @@ import java.time.LocalDate;
 public class MakerFinanceController {
     private final MakerFinanceService makerFinanceService;
     private final StripeConnectOnboardingService stripeConnectOnboardingService;
+    private final MakerSalesReadinessService makerSalesReadinessService;
+    private final SellerFinancialAccountService financialAccounts;
+
+    @PostMapping("/payment-account")
+    public ResponseEntity<BaseResponse<FinancialStatus>> registerPaymentAccount(
+            @Valid @RequestBody SellerFinancialRegistration request) {
+        return BaseResponse.ok(financialAccounts.register(request));
+    }
+
+    @GetMapping("/payment-account")
+    public ResponseEntity<BaseResponse<FinancialStatus>> paymentAccount() {
+        return BaseResponse.ok(financialAccounts.status());
+    }
+
+    @GetMapping("/payment-account/documents")
+    public ResponseEntity<BaseResponse<List<OnboardingDocument>>> paymentAccountDocuments() {
+        return BaseResponse.ok(financialAccounts.documents());
+    }
+
+    @PostMapping(path = "/payment-account/documents/{groupId}", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ResponseEntity<Void> uploadPaymentAccountDocument(@PathVariable String groupId,
+            @RequestParam String type, @RequestParam("file") MultipartFile file) {
+        financialAccounts.uploadDocument(groupId, type, file);
+        return ResponseEntity.noContent().build();
+    }
 
     @Operation(
             summary = "Obter resumo financeiro do estúdio",
@@ -146,5 +180,14 @@ public class MakerFinanceController {
     @GetMapping("/stripe/status")
     public ResponseEntity<BaseResponse<StripeConnectStatusResponse>> getStripeStatus() {
         return BaseResponse.ok(stripeConnectOnboardingService.refreshStatus());
+    }
+
+    @Operation(
+            summary = "Pendências para receber pagamentos",
+            description = "Indica se compradores conseguem pagar pedidos deste maker (carrinho e chat) e lista as pendências: conta Stripe, exigências da Stripe, loja pausada, atrasos críticos e limites de iniciante."
+    )
+    @GetMapping("/sales-readiness")
+    public ResponseEntity<BaseResponse<SalesReadinessResponse>> getSalesReadiness() {
+        return BaseResponse.ok(makerSalesReadinessService.getReadiness());
     }
 }

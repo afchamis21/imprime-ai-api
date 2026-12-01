@@ -180,4 +180,36 @@ public class Order extends Auditable {
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "SLICING_VALIDATION_SUMMARY", columnDefinition = "jsonb")
     private String slicingValidationSummaryJson;
+
+    @Column(name = "PAYMENT_PROVIDER")
+    private String paymentProvider;
+
+    @Column(name = "PAYMENT_REFERENCE")
+    private String paymentReference;
+
+    @Column(name = "EXTERNAL_PAYMENT_ID")
+    private String externalPaymentId;
+
+    @Column(name = "SELLER_NET_AMOUNT_CENTS")
+    private Long sellerNetAmountCents;
+
+    @Column(name = "PAYOUT_STATUS")
+    private String payoutStatus;
+
+    @Column(name = "PAYOUT_RELEASE_AT")
+    private java.time.Instant payoutReleaseAt;
+
+    @Column(name = "EXTERNAL_PAYOUT_ID")
+    private String externalPayoutId;
+
+    @Column(name = "PAYMENT_SETTLED")
+    private boolean paymentSettled;
+
+    @Column(name = "PAYMENT_BLOCKED")
+    private boolean paymentBlocked;
+
+
+    @Column(name = "PAYMENT_CREATE_STARTED")
+    private boolean paymentCreateStarted;
+
 }

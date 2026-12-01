@@ -1,6 +1,8 @@
 package org.imprime.ai.api.service;
 
 import com.stripe.exception.StripeException;
+import org.imprime.ai.api.service.payment.MarketplacePayments;
+import org.springframework.beans.factory.annotation.Autowired;
 import com.stripe.model.checkout.Session;
 import com.stripe.param.checkout.SessionCreateParams;
 import lombok.RequiredArgsConstructor;
@@ -80,6 +82,9 @@ public class QuoteOrderPaymentService {
     private final OrderShippingQuoteRepository shippingQuoteRepository;
     private final AddressRepository addressRepository;
 
+    @Autowired
+    private MarketplacePayments marketplacePayments;
+
     // ── Opções (seletor Pix / Cartão) ─────────────────────────────────────────────────────────────
 
     @Transactional(readOnly = true)
@@ -96,7 +101,7 @@ public class QuoteOrderPaymentService {
 
         Company vendor = companyRepository.findById(order.getVendorId())
                 .orElseThrow(() -> new BadRequestException(MessageCd.CHECKOUT_ITEM_UNAVAILABLE));
-        SellerStatus seller = eligibility.evaluate(vendor, order.getId(), !quoteCheckout.canSimulate(), Instant.now());
+        SellerStatus seller = sellerStatus(vendor, order, !quoteCheckout.canSimulate(), Instant.now());
 
         Breakdown pix = calculateOrThrow(productsCents, shippingCents, PaymentMethod.PIX);
         Breakdown card = calculateOrThrow(productsCents, shippingCents, PaymentMethod.CARD);
@@ -152,14 +157,23 @@ public class QuoteOrderPaymentService {
     public CheckoutSessionResponse create(String orderGuid, CreateQuoteCheckoutRequest request) {
         User buyer = ServiceContext.getUserOrThrow();
         PaymentMethod method = parseMethod(request == null ? null : request.paymentMethod());
-        boolean simulated = quoteCheckout.canSimulate();
-        if (!simulated && !gateway.isConfigured()) {
+        boolean asaas = marketplaceEnabled();
+        boolean simulated = !asaas && quoteCheckout.canSimulate();
+        if (asaas) marketplacePayments.validateBuyer(buyer);
+        if (!asaas && !simulated && !gateway.isConfigured()) {
             throw new BadGatewayException(MessageCd.BAD_GATEWAY);
         }
 
         Order order = quoteCheckout.lock(orderGuid);
         quoteCheckout.requireBuyer(order, buyer);
         requirePayable(order);
+        if (marketplacePayments != null && marketplacePayments.owns(order)) {
+            if (!asaas) throw new ConflictException(MessageCd.CONFLICT);
+            CheckoutSessionResponse saved = reuseMarketplacePayment(order, buyer, request, method);
+            if (saved != null) return saved;
+            marketplacePayments.cancel(order);
+            order.setCheckoutSessionId(null);
+        }
 
         String previousSessionId = order.getCheckoutSessionId();
         String previousAccount = order.getStripeAccountId();
@@ -179,7 +193,7 @@ public class QuoteOrderPaymentService {
         Company vendor = companyRepository.findForUpdateById(order.getVendorId())
                 .orElseThrow(() -> new BadRequestException(MessageCd.CHECKOUT_ITEM_UNAVAILABLE));
         Instant now = Instant.now();
-        SellerStatus seller = eligibility.evaluate(vendor, order.getId(), !simulated, now);
+        SellerStatus seller = sellerStatus(vendor, order, !simulated, now);
         eligibility.assertCanSell(seller);
 
         Breakdown breakdown = calculateOrThrow(productsCents, shippingCents, method);
@@ -192,7 +206,7 @@ public class QuoteOrderPaymentService {
         }
 
         // Reaproveita a sessão Connect aberta com o mesmo método e valor.
-        if (!simulated && previousSessionId != null && previousAccount != null
+        if (!asaas && !simulated && previousSessionId != null && previousAccount != null
                 && Objects.equals(previousAccount, vendor.getStripeAccountId())
                 && method.apiValue().equals(previousMethod)
                 && previousExpiry != null && previousExpiry.isAfter(now.plus(REUSE_MIN_REMAINING))
@@ -216,6 +230,7 @@ public class QuoteOrderPaymentService {
         }
 
         applyFinancialSnapshot(order, breakdown, seller, vendor, now, productsCents);
+        if (asaas) return marketplacePayments.prepare(order, breakdown, true);
 
         if (simulated) {
             order.setCheckoutSessionId(QuoteCheckoutService.SIMULATED_PREFIX + UUID.randomUUID());
@@ -235,6 +250,24 @@ public class QuoteOrderPaymentService {
             log.error("Falha ao criar Checkout Session Connect da proposta [{}]", orderGuid, ex);
             throw new BadGatewayException(MessageCd.BAD_GATEWAY);
         }
+    }
+
+    private CheckoutSessionResponse reuseMarketplacePayment(Order order, User buyer, CreateQuoteCheckoutRequest request,
+                                                              PaymentMethod method) {
+        long products = toCents(quoteCheckout.resolveServiceSubtotal(order));
+        long shipping = resolveShippingCentsForPreview(order, buyer, request);
+        boolean sameShipping = request == null || !StringUtils.hasText(request.shippingQuoteGuid())
+                || shippingQuoteRepository.findByGuidAndStatus(request.shippingQuoteGuid().trim(), StatusCd.ACTIVE)
+                        .map(quote -> Objects.equals(quote.getUsedOrderId(), order.getId())).orElse(false);
+        if (!method.apiValue().equals(order.getPaymentMethod()) || !sameShipping
+                || !Objects.equals(products, order.getProductsCents()) || !Objects.equals(shipping, order.getShippingCents())) {
+            return null;
+        }
+        long total = toCents(order.getOrderTotal());
+        Breakdown saved = new Breakdown(method, products, shipping, products + shipping, order.getProcessingFeeCents(),
+                total, order.getPlatformFeeCents(), order.getApplicationFeeCents());
+        if ("CANCELLED".equals(order.getPayoutStatus())) return null;
+        return marketplacePayments.reuse(order, saved);
     }
 
     private void expirePrevious(Order order, String sessionId, String account) {
@@ -347,6 +380,11 @@ public class QuoteOrderPaymentService {
         if (!Objects.equals(order.getCheckoutSessionId(), sessionId)) throw new ForbiddenException();
         if (order.getPaymentConfirmedAt() != null) return new QuotePaymentStatusResponse("PAID");
 
+        if (marketplacePayments != null && marketplacePayments.owns(order)) {
+            marketplacePayments.refresh(order, this::markPaid);
+            return new QuotePaymentStatusResponse(order.getPaymentConfirmedAt() != null ? "PAID"
+                    : order.getCheckoutExpiresAt() == null ? "CANCELLED" : "PENDING");
+        }
         if (sessionId.startsWith(QuoteCheckoutService.SIMULATED_PREFIX)) {
             if (!quoteCheckout.canSimulate()) throw new ForbiddenException();
             markPaid(order);
@@ -405,7 +443,7 @@ public class QuoteOrderPaymentService {
         }
     }
 
-    private void markPaid(Order order) {
+    public void markPaid(Order order) {
         if (order.getPaymentConfirmedAt() != null) return;
         order.setPaymentConfirmedAt(Instant.now());
         orders.save(order);
@@ -435,10 +473,22 @@ public class QuoteOrderPaymentService {
 
     private Breakdown calculateOrThrow(long productsCents, long shippingCents, PaymentMethod method) {
         try {
-            return CheckoutPricingCalculator.calculate(productsCents, shippingCents, method, policy.getCommissionRate());
+            return marketplaceEnabled()
+                    ? marketplacePayments.pricing(productsCents, shippingCents, method, policy.getCommissionRate())
+                    : CheckoutPricingCalculator.calculate(productsCents, shippingCents, method, policy.getCommissionRate());
         } catch (IllegalArgumentException ex) {
             throw new BadRequestException(MessageCd.VALIDATION_ERROR);
         }
+    }
+
+    private boolean marketplaceEnabled() {
+        return marketplacePayments != null && marketplacePayments.enabled();
+    }
+
+    private SellerStatus sellerStatus(Company vendor, Order order, boolean requireStripe, Instant now) {
+        return marketplaceEnabled()
+                ? eligibility.evaluatePaymentReadiness(vendor, order.getId(), marketplacePayments.sellerReady(vendor), now)
+                : eligibility.evaluate(vendor, order.getId(), requireStripe, now);
     }
 
     private static PaymentMethod parseMethod(String raw) {

@@ -57,8 +57,16 @@ public class MakerOrderSupport {
             String plateName,
             String material,
             String colorHex,
-            String sourceType
+            String sourceType,
+            /** Chave da miniatura PNG gerada no /print (OrderFileAsset.thumbnailKey), quando houver. */
+            String thumbnailKey,
+            /** URL pública de imagem (capa do modelo do catálogo), usada quando não há miniatura própria. */
+            String imageUrl
     ) {
+        public ResolvedOrderFile(Long orderId, FileAsset asset, int plateNumber, String plateName,
+                                 String material, String colorHex, String sourceType) {
+            this(orderId, asset, plateNumber, plateName, material, colorHex, sourceType, null, null);
+        }
     }
 
     public Map<Long, OrderStatusCd> latestStatuses(Collection<Long> orderIds) {
@@ -216,7 +224,9 @@ public class MakerOrderSupport {
                         plate.getPlateName() != null && !plate.getPlateName().isBlank() ? plate.getPlateName() : asset.getName(),
                         plate.getMaterial(),
                         plate.getColorHex(),
-                        "ORDER_PLATE"
+                        "ORDER_PLATE",
+                        plate.getThumbnailKey(),
+                        null
                 ));
                 index++;
             }
@@ -240,7 +250,10 @@ public class MakerOrderSupport {
                         item.getItemName() != null && !item.getItemName().isBlank() ? item.getItemName() : model.getName(),
                         item.getMaterial() != null ? item.getMaterial().name() : null,
                         null,
-                        "MODEL_3D"
+                        "MODEL_3D",
+                        null,
+                        model.getCoverImageUrl() != null && !model.getCoverImageUrl().isBlank()
+                                ? model.getCoverImageUrl() : null
                 ));
             }
             result.put(order.getId(), files);

@@ -65,6 +65,17 @@ logging:
 
 imprime:
   ai:
+    asaas:
+      enabled: ${ASAAS_ENABLED:false}
+      base-url: ${ASAAS_BASE_URL:https://api-sandbox.asaas.com/v3}
+      api-key: ${ASAAS_API_KEY:}
+      webhook-token: ${ASAAS_WEBHOOK_TOKEN:}
+      webhook-url: ${ASAAS_WEBHOOK_URL:}
+      webhook-email: ${ASAAS_WEBHOOK_EMAIL:}
+      encryption-key: ${ASAAS_ENCRYPTION_KEY:}
+      escrow-days: ${ASAAS_ESCROW_DAYS:30}
+      pix-fixed-cents: ${ASAAS_PIX_FIXED_CENTS:199}
+      return-base-url: ${ASAAS_RETURN_BASE_URL:https://imprimeai.shop}
     checkout:
       commission-rate: ${CHECKOUT_COMMISSION_RATE:${imprime.ai.finance.platform-fee-rate:0.10}}
       verified-min-delivered-orders: ${CHECKOUT_VERIFIED_MIN_DELIVERED_ORDERS:3}

@@ -203,4 +203,26 @@ public class Company extends Auditable {
 
     @Column(name = "REVIEWED_AT")
     private Instant reviewedAt;
+
+    @Column(name = "ASAAS_ACCOUNT_ID")
+    private String asaasAccountId;
+
+    @Column(name = "ASAAS_WALLET_ID")
+    private String asaasWalletId;
+
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    @Column(name = "ASAAS_API_KEY_ENCRYPTED")
+    private String asaasApiKeyEncrypted;
+
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    @Column(name = "ASAAS_PIX_KEY_ENCRYPTED")
+    private String asaasPixKeyEncrypted;
+
+    @Column(name = "ASAAS_ONBOARDING_STARTED")
+    private boolean asaasOnboardingStarted;
+
+
+    @Column(name = "ASAAS_REGISTERED_AT")
+    private Instant asaasRegisteredAt;
+
 }

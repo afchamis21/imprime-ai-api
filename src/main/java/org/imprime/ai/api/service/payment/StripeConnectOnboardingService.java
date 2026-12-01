@@ -81,7 +81,7 @@ public class StripeConnectOnboardingService {
         });
     }
 
-    private static void applyAccount(Company company, Account account) {
+    static void applyAccount(Company company, Account account) {
         company.setStripeChargesEnabled(Boolean.TRUE.equals(account.getChargesEnabled()));
         company.setStripePayoutsEnabled(Boolean.TRUE.equals(account.getPayoutsEnabled()));
         company.setStripeAccountSyncedAt(Instant.now());

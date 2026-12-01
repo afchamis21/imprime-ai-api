@@ -167,6 +167,10 @@ public class AdminRefundServiceImpl implements AdminRefundService {
         User admin = ServiceContext.getUserOrThrow();
         Order order = orderRepository.findOrderByGuid(orderGuid)
                 .orElseThrow(() -> new NotFoundException(MessageCd.ORDER_NOT_FOUND));
+        if (order.getPaymentProvider() != null) {
+            order = orderRepository.findLockedById(order.getId())
+                    .orElseThrow(() -> new NotFoundException(MessageCd.ORDER_NOT_FOUND));
+        }
 
         BigDecimal orderTotal = nonNegative(order.getOrderTotal());
         BigDecimal alreadyRefunded = sumRefundedForOrder(order.getId(), null);
@@ -306,6 +310,9 @@ public class AdminRefundServiceImpl implements AdminRefundService {
             User admin,
             BigDecimal alreadyRefundedBeforeThis
     ) {
+        if ("ASAAS".equals(order.getPaymentProvider())) {
+            throw new ConflictException(MessageCd.CONFLICT);
+        }
         Map<String, Object> before = auditSnapshot(refund, order);
         String stripeRefundId = executeStripeOrSimulatedRefund(refund, order, approvedAmount);
 

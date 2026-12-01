@@ -13,6 +13,7 @@ import org.imprime.ai.api.http.response.CheckoutOptionsResponse;
 import org.imprime.ai.api.model.enums.MessageCd;
 import org.imprime.ai.api.model.exception.BadRequestException;
 import org.imprime.ai.api.service.payment.CartCheckoutService;
+import org.imprime.ai.api.service.payment.MarketplacePayments;
 import org.imprime.ai.api.service.QuoteOrderPaymentService;
 import org.imprime.ai.api.http.response.QuotePaymentStatusResponse;
 import java.util.Map;
@@ -28,6 +29,7 @@ import org.imprime.ai.api.service.QuoteCheckoutService;
 import org.springframework.util.StringUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.imprime.ai.api.http.auth.JwtAuthenticated;
+import org.imprime.ai.api.http.ServiceContext;
 import org.imprime.ai.api.http.auth.SkipAuth;
 import org.imprime.ai.api.http.request.payment.CompleteCheckoutRequest;
 import org.imprime.ai.api.http.request.payment.CreateCheckoutSessionRequest;
@@ -46,7 +48,7 @@ import org.springframework.web.bind.annotation.*;
 @RestController
 @RequiredArgsConstructor
 @RequestMapping("/payment")
-@Tag(name = "Pagamentos (Stripe)", description = "Endpoints para criação de sessão de checkout na Stripe e recebimento de webhooks")
+@Tag(name = "Pagamentos", description = "Criação de checkouts e recebimento de webhooks")
 public class PaymentController {
     private final PaymentService paymentService;
     private final ShippingQuoteService shippingQuoteService;
@@ -55,17 +57,19 @@ public class PaymentController {
     private final CartCheckoutService cartCheckout;
     private final QuoteOrderPaymentService quoteOrderPayment;
     private final StripeConnectOnboardingService connectOnboarding;
+    private final MarketplacePayments marketplacePayments;
 
     @Operation(
             summary = "Pagar proposta do chat (Pix ou cartão)",
-            description = "Cria a Checkout Session na conta conectada do maker (Direct Charges) travada no `paymentMethod` escolhido, com a taxa de processamento repassada e as travas antifraude do Pix."
+            description = "Cria a cobrança para o `paymentMethod` escolhido, com a taxa de processamento repassada e as travas antifraude do Pix."
     )
     @JwtAuthenticated
     @PostMapping("/quote-orders/{orderGuid}/checkout")
     public ResponseEntity<BaseResponse<CheckoutSessionResponse>> createQuoteCheckout(
             @PathVariable String orderGuid,
             @Valid @RequestBody(required = false) CreateQuoteCheckoutRequest request) {
-        return BaseResponse.ok(quoteOrderPayment.create(orderGuid, request));
+        CheckoutSessionResponse session = quoteOrderPayment.create(orderGuid, request);
+        return BaseResponse.ok(completePaymentIntent(session));
     }
 
     @Operation(
@@ -99,8 +103,8 @@ public class PaymentController {
     }
 
     @Operation(
-            summary = "Criar sessão de pagamento no Stripe Checkout",
-            description = "Recebe os itens do carrinho, endereço de entrega selecionado e dados do comprador, cria uma sessão de pagamento na Stripe e retorna a URL de redirecionamento (`checkoutUrl`)."
+            summary = "Criar sessão de pagamento",
+            description = "Recebe os itens do carrinho, endereço de entrega selecionado e dados do comprador, cria a cobrança no provedor de pagamentos e retorna a URL de redirecionamento (`checkoutUrl`)."
     )
     @ApiResponses(value = {
             @ApiResponse(responseCode = "200", description = "Sessão de checkout criada com sucesso"),
@@ -112,7 +116,8 @@ public class PaymentController {
     public ResponseEntity<BaseResponse<CheckoutSessionResponse>> createCheckoutSession(
             @RequestBody CreateCheckoutSessionRequest request
     ) {
-        return BaseResponse.ok(cartCheckout.createSession(request));
+        CheckoutSessionResponse session = cartCheckout.createSession(request);
+        return BaseResponse.ok(completePaymentIntent(session));
     }
 
     @Operation(
@@ -147,10 +152,23 @@ public class PaymentController {
             return BaseResponse.ok(cartResult);
         }
         // Fluxo legado (pedido criado só após o pagamento): permitido apenas sem Stripe configurada.
-        if (StringUtils.hasText(stripe.getSecretKey())) {
+        if (marketplacePayments.enabled() || StringUtils.hasText(stripe.getSecretKey())) {
             throw new BadRequestException(MessageCd.VALIDATION_ERROR);
         }
         return BaseResponse.ok(paymentService.completeCartCheckout(request));
+    }
+
+    private CheckoutSessionResponse completePaymentIntent(CheckoutSessionResponse session) {
+        return marketplacePayments.finalizeCheckout(session, ServiceContext.getUserOrThrow());
+    }
+
+    @SkipAuth
+    @PostMapping("/webhook/asaas")
+    public ResponseEntity<Void> handleMarketplacePaymentWebhook(
+            @RequestHeader(value = "asaas-access-token", required = false) String token,
+            @RequestBody String body) {
+        marketplacePayments.handleWebhook(token, body, cartCheckout::markPaid, quoteOrderPayment::markPaid);
+        return ResponseEntity.noContent().build();
     }
 
     @Operation(

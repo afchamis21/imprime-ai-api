@@ -16,6 +16,7 @@ import org.imprime.ai.api.model.enums.AdminOrderType;
 import org.imprime.ai.api.model.enums.OrderStatusCd;
 import org.imprime.ai.api.service.AdminOrderService;
 import org.imprime.ai.api.service.AdminRefundService;
+import org.imprime.ai.api.service.payment.MarketplacePayments;
 import org.springdoc.core.annotations.ParameterObject;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.web.PageableDefault;
@@ -24,6 +25,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.LocalDate;
+import java.util.Map;
 
 @RestController
 @RequiredArgsConstructor
@@ -33,6 +35,12 @@ import java.time.LocalDate;
 public class AdminOrderController {
     private final AdminOrderService adminOrderService;
     private final AdminRefundService adminRefundService;
+    private final MarketplacePayments marketplacePayments;
+
+    @PostMapping("/{orderGuid}/payment/refund")
+    public ResponseEntity<BaseResponse<Map<String, String>>> refundHeldPayment(@PathVariable String orderGuid) {
+        return BaseResponse.ok(Map.of("status", marketplacePayments.refund(orderGuid)));
+    }
 
     @Operation(summary = "Listar todos os pedidos da plataforma")
     @GetMapping

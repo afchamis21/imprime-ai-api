@@ -20,6 +20,7 @@ services:
   rabbitmq:
     image: rabbitmq:4-management-alpine
     container_name: imprime-rabbitmq
+    hostname: rabbitmq
     ports:
       - "5672:5672"
       - "15672:15672"
@@ -28,9 +29,10 @@ services:
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-guest}
     healthcheck:
       test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
-      interval: 10s
-      timeout: 5s
+      interval: 15s
+      timeout: 15s
       retries: 5
+      start_period: 30s
     volumes:
       - rabbitmq_data:/var/lib/rabbitmq
     restart: unless-stopped

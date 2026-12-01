@@ -16,6 +16,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Optional;
 
 /**
@@ -55,17 +57,25 @@ public class SellerCheckoutEligibilityService {
      * @param requireStripe  {@code false} apenas no modo simulado de desenvolvimento (sem chave Stripe).
      */
     public SellerStatus evaluate(Company company, Long excludeOrderId, boolean requireStripe, Instant now) {
+        boolean ready = StringUtils.hasText(company.getStripeAccountId())
+                && Boolean.TRUE.equals(company.getStripeChargesEnabled())
+                && Boolean.TRUE.equals(company.getStripePayoutsEnabled());
+        return evaluatePaymentReadiness(company, excludeOrderId, !requireStripe || ready, now, ready);
+    }
+
+    public SellerStatus evaluatePaymentReadiness(Company company, Long excludeOrderId, boolean ready, Instant now) {
+        return evaluatePaymentReadiness(company, excludeOrderId, ready, now, ready);
+    }
+
+    private SellerStatus evaluatePaymentReadiness(Company company, Long excludeOrderId, boolean ready, Instant now,
+                                                   boolean stripeReady) {
         long delivered = orderRepository.countDeliveredOrdersWithoutDispute(company.getId());
         SellerTier tier = CheckoutPricingCalculator.classifySeller(delivered, policy.getVerifiedMinDeliveredOrders());
         long open = orderRepository.countOpenOrdersForVendor(
                 company.getId(), now, excludeOrderId == null ? 0L : excludeOrderId);
 
-        boolean stripeReady = StringUtils.hasText(company.getStripeAccountId())
-                && Boolean.TRUE.equals(company.getStripeChargesEnabled())
-                && Boolean.TRUE.equals(company.getStripePayoutsEnabled());
-
         BlockReason reason = null;
-        if (requireStripe && !stripeReady) {
+        if (!ready) {
             reason = BlockReason.PAYMENTS_DISABLED;
         } else if (isSalesPaused(company, now)) {
             reason = BlockReason.SALES_PAUSED;
@@ -92,17 +102,28 @@ public class SellerCheckoutEligibilityService {
                 || !StatusCd.ACTIVE.equals(company.getStatus())) {
             return true;
         }
+        return policy.isAutoPauseOnCriticalSla() && !criticalSlaOrderCodes(company, now, true).isEmpty();
+    }
+
+    /** Códigos dos pedidos pagos com atraso CRÍTICO de postagem (pausam a loja quando a política está ativa). */
+    public List<String> criticalSlaOrderCodes(Company company, Instant now) {
         if (!policy.isAutoPauseOnCriticalSla()) {
-            return false;
+            return List.of();
         }
+        return criticalSlaOrderCodes(company, now, false);
+    }
+
+    private List<String> criticalSlaOrderCodes(Company company, Instant now, boolean stopAtFirst) {
+        List<String> codes = new ArrayList<>();
         for (Order order : orderRepository.findPaidOrdersAwaitingShipment(company.getId())) {
             Optional<OrderStatus> latest = orderStatusRepository.findLatestStatusByOrderId(order.getId());
             if (latest.isEmpty()) continue;
             AdminOrderSlaHelper.SlaEvaluation sla = slaHelper.evaluateSla(order, latest.get(), company, now);
             if (sla.delayed() && "CRITICAL".equals(sla.severity())) {
-                return true;
+                codes.add(order.getOrderCode() != null ? order.getOrderCode() : String.valueOf(order.getId()));
+                if (stopAtFirst) break;
             }
         }
-        return false;
+        return codes;
     }
 }

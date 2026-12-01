@@ -451,19 +451,19 @@ public class MakerFinanceServiceImpl implements MakerFinanceService {
             }
             OrderStatus latestStatus = orderStatusService.findLatest(order);
             OrderStatusCd orderStatus = latestStatus.getStatusCd();
-            BigDecimal orderAmount = nonNegative(order.getOrderTotal());
+            BigDecimal orderAmount = order.getSellerNetAmountCents() == null
+                    ? nonNegative(order.getOrderTotal()) : BigDecimal.valueOf(order.getSellerNetAmountCents(), 2);
             boolean alreadyRecordedSale = order.getId() != null && recordedSaleOrderIds.contains(order.getId());
-            // Checkout do carrinho (Stripe Connect — Direct Charges): o valor já é liquidado pela Stripe direto na
-            // conta conectada do maker. Não pode compor o saldo sacável via PIX manual (evita pagamento em dobro).
-            boolean settledByStripeConnect = order.getPaymentMethod() != null;
-            if (settledByStripeConnect && order.getPaymentConfirmedAt() == null) {
+            // Checkouts com repasse pelo gateway ficam fora do saldo de saque manual.
+            boolean gatewayHandledPayout = order.getPaymentMethod() != null;
+            if (gatewayHandledPayout && order.getPaymentConfirmedAt() == null) {
                 continue; // checkout ainda não pago
             }
 
             if (OrderStatusCd.COMPLETED.equals(orderStatus)) {
                 completedOrdersCount++;
                 if (!alreadyRecordedSale) {
-                    if (!settledByStripeConnect) {
+                    if (!gatewayHandledPayout) {
                         settledSalesTotal = settledSalesTotal.add(orderAmount);
                     }
                     YearMonth orderMonth = toYearMonth(
@@ -472,7 +472,7 @@ public class MakerFinanceServiceImpl implements MakerFinanceService {
                     );
                     revenueByMonth.merge(orderMonth, orderAmount, BigDecimal::add);
                 }
-            } else if (PENDING_ORDER_STATUSES.contains(orderStatus) && !alreadyRecordedSale && !settledByStripeConnect) {
+            } else if (PENDING_ORDER_STATUSES.contains(orderStatus) && !alreadyRecordedSale && !gatewayHandledPayout) {
                 pendingTotal = pendingTotal.add(orderAmount);
             }
         }

@@ -226,3 +226,17 @@ Como `application-dev.yaml` define `spring.jpa.hibernate.ddl-auto: validate`, no
 
 ### 3.3 Entidades Rascunho Pendentes (`src/main/java/org/imprime/ai/api/model/draft/`)
 - **Nenhuma** — todos os rascunhos de entidades JPA das Fases 1 a 4 foram promovidos para `src/main/java/org/imprime/ai/api/model/` com suas respectivas migrations Flyway (`V35`–`V38`).
+
+## Checkout e cadastro financeiro com Asaas
+
+A migração Flyway `V81` adiciona subcontas e conciliação de pagamentos. O Asaas recebe novos checkouts quando `ASAAS_ENABLED=true`. Os pedidos Stripe usam seus identificadores e webhooks durante a transição.
+
+- `POST /payment/checkout/options` e `POST /payment/quote-orders/{orderGuid}/checkout/options` retornam os totais para Pix e cartão em centavos. O frontend pode alternar o valor exibido usando `productsCents`, `shippingCents`, `processingFeeCents` e `finalTotalCents` do método selecionado. Envie `paymentMethod: "pix"` ou `"card"` ao criar a cobrança.
+- Os endpoints de criação retornam `sessionId`, `checkoutUrl` e, para cobranças Pix pendentes, `pix.payload`, `pix.encodedImage` (PNG em Base64) e `pix.expiresAt`. Use o `sessionId` da API na confirmação. A fatura hospedada retorna ao carrinho ou ao chat usando `ASAAS_RETURN_BASE_URL`.
+- `POST /maker/finances/payment-account` recebe `name`, `document`, `email`, `phone`, `address`, `addressNumber`, `complement` (opcional), `neighborhood`, `postalCode`, `monthlyIncome`, `pixKey` e `birthDate` (PF) ou `companyType` (PJ). A chave Pix deve ser o CPF ou CNPJ informado. O `GET` na mesma rota informa se a subconta está cadastrada e apta a receber.
+- `GET /maker/finances/sales-readiness` informa o `paymentProvider` dos novos checkouts. O painel do maker usa esse campo para abrir o cadastro financeiro Asaas ou a integração Stripe.
+- `GET /maker/finances/payment-account/documents` lista os grupos documentais após o intervalo inicial de 15 segundos. `POST /maker/finances/payment-account/documents/{groupId}` recebe `type` e `file` em multipart para grupos aceitos pela API. Se `externalSubmissionRequired=true`, a jornada precisa de alinhamento com o Asaas para respeitar o cadastro dentro do site.
+- `POST /api/admin/orders/{orderGuid}/payment/refund` solicita estorno integral de cobrança paga com repasse em `HELD`. O resultado é `REFUNDED` ou `REFUND_PENDING`. O webhook concilia o resultado final.
+- Cadastre o webhook da conta principal Asaas em `https://api.imprimeai.shop/payment/webhook/asaas` com os eventos de confirmação, recebimento, estorno, chargeback e exclusão. Use essa URL em `ASAAS_WEBHOOK_URL` e o mesmo token configurado em `ASAAS_WEBHOOK_TOKEN`. As subcontas são criadas com eventos de transferência. No Melhor Envio, cadastre `https://api.imprimeai.shop/shipping/webhook/melhor-envio` no aplicativo que emite as etiquetas.
+- A API dispara o Pix após sete dias corridos da confirmação e após a entrega de todas as remessas do pedido físico. A cobrança precisa estar liquidada, sem estorno ou disputa aberta. A Conta Escrow pode expirar conforme `ASAAS_ESCROW_DAYS`, independentemente da data de entrega. A transferência exige a confirmação do split e a verificação da garantia.
+- O token principal precisa ter BaaS, split e Conta Escrow habilitados. Use uma chave Base64 de 32 bytes em `ASAAS_ENCRYPTION_KEY`. Para retomar operações com resultado inconclusivo, concilie o identificador externo da cobrança ou transferência antes de autorizar qualquer reenvio. A API não reenvia uma transferência Pix em processamento após um timeout.

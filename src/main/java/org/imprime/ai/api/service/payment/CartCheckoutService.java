@@ -111,6 +111,9 @@ public class CartCheckoutService {
     @Autowired(required = false)
     private ApplicationEventPublisher eventPublisher;
 
+    @Autowired
+    private MarketplacePayments marketplacePayments;
+
     // ══════════════════════════════════════════════════════════════════════════════════════════════
     // Opções de pagamento (seletor do carrinho)
     // ══════════════════════════════════════════════════════════════════════════════════════════════
@@ -126,7 +129,7 @@ public class CartCheckoutService {
         if (!pending.isEmpty()) {
             reusable = pending.getFirst().getId();
         }
-        SellerStatus seller = eligibility.evaluate(prepared.vendor(), reusable, !canSimulate(), now);
+        SellerStatus seller = sellerStatus(prepared.vendor(), reusable, !canSimulate(), now);
 
         Breakdown pix = calculateOrThrow(prepared, PaymentMethod.PIX);
         Breakdown card = calculateOrThrow(prepared, PaymentMethod.CARD);
@@ -155,8 +158,10 @@ public class CartCheckoutService {
         User buyer = ServiceContext.getUserOrThrow();
         PaymentMethod method = parseMethod(request == null ? null : request.paymentMethod());
         Instant now = Instant.now();
-        boolean simulated = canSimulate();
-        if (!simulated && !gateway.isConfigured()) {
+        boolean asaas = marketplaceEnabled();
+        boolean simulated = !asaas && canSimulate();
+        if (asaas) marketplacePayments.validateBuyer(buyer);
+        if (!asaas && !simulated && !gateway.isConfigured()) {
             throw new BadGatewayException(MessageCd.BAD_GATEWAY);
         }
 
@@ -165,20 +170,19 @@ public class CartCheckoutService {
         Company vendor = prepared.vendor();
         String fingerprint = fingerprint(prepared, method);
 
-        List<Order> pending = orderRepository.findPendingCartCheckouts(buyer.getId(), vendor.getId(),
-                StatusCd.ACTIVE, now);
+        List<Order> pending = pendingCartCheckouts(buyer, vendor.getId(), now, asaas);
         Order reusable = pending.stream()
-                .filter(o -> fingerprint.equals(o.getCheckoutFingerprint())
+                .filter(o -> (!asaas || marketplacePayments.owns(o)) && fingerprint.equals(o.getCheckoutFingerprint())
                         && o.getCheckoutSessionId() != null
-                        && o.getCheckoutExpiresAt() != null
-                        && o.getCheckoutExpiresAt().isAfter(now.plus(REUSE_MIN_REMAINING)))
+                        && (asaas || (o.getCheckoutExpiresAt() != null
+                        && o.getCheckoutExpiresAt().isAfter(now.plus(REUSE_MIN_REMAINING)))))
                 .findFirst().orElse(null);
 
         // 1-3. Conta Stripe ativa, loja não pausada, limite de pedidos em aberto do iniciante.
         // O checkout pendente do próprio comprador (no máximo um por vendedor) será reaproveitado ou substituído,
         // então não ocupa vaga no limite.
         Long ownPendingId = pending.isEmpty() ? null : pending.getFirst().getId();
-        SellerStatus seller = eligibility.evaluate(vendor, ownPendingId, !simulated, now);
+        SellerStatus seller = sellerStatus(vendor, ownPendingId, !simulated, now);
         eligibility.assertCanSell(seller);
 
         // Recálculo financeiro no servidor
@@ -207,6 +211,7 @@ public class CartCheckoutService {
         }
 
         Order order = createPendingOrder(buyer, prepared, breakdown, seller, fingerprint, now, request);
+        if (asaas) return marketplacePayments.prepare(order, breakdown, false);
 
         if (simulated) {
             order.setCheckoutSessionId(SIMULATED_PREFIX + UUID.randomUUID().toString().replace("-", ""));
@@ -229,6 +234,9 @@ public class CartCheckoutService {
     }
 
     private CheckoutSessionResponse reuseOpenSession(Order order, Breakdown breakdown, boolean simulated) {
+        if (marketplacePayments != null && marketplacePayments.owns(order)) {
+            return marketplacePayments.reuse(order, breakdown);
+        }
         if (simulated) {
             return sessionResponse(order, null, "SIMULATED", breakdown);
         }
@@ -363,7 +371,9 @@ public class CartCheckoutService {
         boolean alreadyProcessed = order.getPaymentConfirmedAt() != null;
 
         if (!alreadyProcessed) {
-            if (sessionId.startsWith(SIMULATED_PREFIX)) {
+            if (marketplacePayments != null && marketplacePayments.owns(order)) {
+                marketplacePayments.refresh(order, this::markPaid);
+            } else if (sessionId.startsWith(SIMULATED_PREFIX)) {
                 if (!canSimulate()) throw new ForbiddenException();
                 markPaid(order);
             } else {
@@ -445,7 +455,7 @@ public class CartCheckoutService {
         }
     }
 
-    private void markPaid(Order order) {
+    public void markPaid(Order order) {
         if (order.getPaymentConfirmedAt() != null) return;
         order.setPaymentConfirmedAt(Instant.now());
         orderRepository.save(order);
@@ -493,10 +503,13 @@ public class CartCheckoutService {
     }
 
     void cancelPendingCheckout(Order order, String reason, boolean expireRemoteSession) {
-        if (order.getPaymentConfirmedAt() != null || order.getCheckoutExpiresAt() == null) {
+        if (order.getPaymentConfirmedAt() != null || (order.getCheckoutExpiresAt() == null
+                && (marketplacePayments == null || !marketplacePayments.owns(order)))) {
             return;
         }
-        if (expireRemoteSession && order.getCheckoutSessionId() != null
+        if (expireRemoteSession && marketplacePayments != null && marketplacePayments.owns(order)) {
+            marketplacePayments.cancel(order);
+        } else if (expireRemoteSession && order.getCheckoutSessionId() != null
                 && !order.getCheckoutSessionId().startsWith(SIMULATED_PREFIX) && gateway.isConfigured()) {
             try {
                 Session session = gateway.expireCheckoutSession(order.getCheckoutSessionId(), order.getStripeAccountId());
@@ -570,7 +583,7 @@ public class CartCheckoutService {
             quote = shippingQuoteRepository.findByGuidAndBuyerIdAndVendorIdAndDeliveryAddressIdAndStatusAndExpiresAtAfter(
                             guids.getFirst(), buyer.getId(), vendorId, address.getId(), StatusCd.ACTIVE, now)
                     .orElseThrow(() -> new BadRequestException(MessageCd.SHIPPING_QUOTE_INVALID));
-            if (quote.getUsedOrderId() != null && !isOwnPendingCheckout(quote.getUsedOrderId(), buyer, vendorId, now)) {
+            if (quote.getUsedOrderId() != null && !isOwnPendingCheckout(quote.getUsedOrderId(), buyer, vendorId, now, lockVendor && marketplaceEnabled())) {
                 throw new BadRequestException(MessageCd.SHIPPING_QUOTE_INVALID);
             }
             shippingCents = toCents(quote.getQuotePrice());
@@ -586,9 +599,15 @@ public class CartCheckoutService {
         return new Prepared(vendor, List.copyOf(items), address, quote, productsCents, shippingCents);
     }
 
-    private boolean isOwnPendingCheckout(Long orderId, User buyer, Long vendorId, Instant now) {
-        return orderRepository.findPendingCartCheckouts(buyer.getId(), vendorId, StatusCd.ACTIVE, now).stream()
+    private boolean isOwnPendingCheckout(Long orderId, User buyer, Long vendorId, Instant now, boolean locked) {
+        return pendingCartCheckouts(buyer, vendorId, now, locked).stream()
                 .anyMatch(o -> Objects.equals(o.getId(), orderId));
+    }
+
+    private List<Order> pendingCartCheckouts(User buyer, Long vendorId, Instant now, boolean locked) {
+        return locked
+                ? orderRepository.findLockedPendingCartCheckouts(buyer.getId(), vendorId, StatusCd.ACTIVE, now)
+                : orderRepository.findPendingCartCheckouts(buyer.getId(), vendorId, StatusCd.ACTIVE, now);
     }
 
     private Address resolveBuyerAddress(User buyer, String addressGuid) {
@@ -672,6 +691,9 @@ public class CartCheckoutService {
 
     private Breakdown calculateOrThrow(Prepared prepared, PaymentMethod method) {
         try {
+            if (marketplaceEnabled()) {
+                return marketplacePayments.pricing(prepared.productsCents(), prepared.shippingCents(), method, policy.getCommissionRate());
+            }
             return CheckoutPricingCalculator.calculate(prepared.productsCents(), prepared.shippingCents(), method,
                     policy.getCommissionRate());
         } catch (IllegalArgumentException ex) {
@@ -709,6 +731,16 @@ public class CartCheckoutService {
     private CheckoutSessionResponse sessionResponse(Order order, String url, String status, Breakdown b) {
         return new CheckoutSessionResponse(order.getCheckoutSessionId(), url, status, order.getOrderTotal(),
                 stripe.getCurrency(), order.getGuid(), b.paymentMethod().apiValue(), CheckoutBreakdownResponse.of(b));
+    }
+
+    private boolean marketplaceEnabled() {
+        return marketplacePayments != null && marketplacePayments.enabled();
+    }
+
+    private SellerStatus sellerStatus(Company vendor, Long excluded, boolean requireStripe, Instant now) {
+        return marketplaceEnabled()
+                ? eligibility.evaluatePaymentReadiness(vendor, excluded, marketplacePayments.sellerReady(vendor), now)
+                : eligibility.evaluate(vendor, excluded, requireStripe, now);
     }
 
     private boolean canSimulate() {
