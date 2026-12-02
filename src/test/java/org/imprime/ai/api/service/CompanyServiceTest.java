@@ -134,7 +134,8 @@ class CompanyServiceTest {
                 true,
                 false,
                 new BigDecimal("0.08"),
-                "Especializado em protótipos coloridos"
+                "Especializado em protótipos coloridos",
+                new BigDecimal("5000.00")
         );
 
         Company saved = companyService.registerCompany(request, owner);
@@ -148,6 +149,7 @@ class CompanyServiceTest {
         assertTrue(saved.getOffersCadModeling());
         assertFalse(saved.getOffersPainting());
         assertEquals(55L, saved.getAddressId());
+        assertEquals(new BigDecimal("5000.00"), saved.getMonthlyIncome());
 
         @SuppressWarnings("unchecked")
         ArgumentCaptor<List<Asset>> assetsCaptor = ArgumentCaptor.forClass(List.class);

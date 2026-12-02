@@ -120,6 +120,11 @@ public class AuthService {
         return generateTokens(user, refreshToken);
     }
 
+    @Transactional
+    public AuthResponse issueTokensForUser(User user) {
+        return generateTokens(user);
+    }
+
     private AuthResponse generateTokens(User user) {
         return generateTokens(user, null);
     }

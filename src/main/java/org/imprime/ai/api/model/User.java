@@ -8,6 +8,7 @@ import org.imprime.ai.api.model.enums.DocumentType;
 import org.imprime.ai.api.model.enums.UserRole;
 
 import java.time.Instant;
+import java.time.LocalDate;
 
 @Getter
 @Setter
@@ -43,6 +44,9 @@ public class User extends Auditable {
 
     @Column(name = "PHONE_NUMBER", nullable = false, length = 20)
     private String phoneNumber;
+
+    @Column(name = "BIRTH_DATE")
+    private LocalDate birthDate;
 
     @Column(name = "PRIMARY_ADDRESS_ID")
     private Long primaryAddressId;

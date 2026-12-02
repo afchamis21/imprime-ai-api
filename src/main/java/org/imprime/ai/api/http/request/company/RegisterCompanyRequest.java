@@ -74,7 +74,11 @@ public record RegisterCompanyRequest(
         BigDecimal minLayerHeightMm,
 
         @Schema(description = "Observações técnicas do estúdio")
-        String technicalNotes
+        String technicalNotes,
+
+        @Schema(description = "Renda mensal (PF) ou faturamento mensal (PJ) em reais", example = "5000.00", requiredMode = Schema.RequiredMode.REQUIRED)
+        @Required(message = MessageCd.MISSING_COMPANY_MONTHLY_INCOME)
+        BigDecimal monthlyIncome
 
 ) implements ValidatedRequest {
 
@@ -86,7 +90,7 @@ public record RegisterCompanyRequest(
     ) {
         this(
                 name, documentType, document, address,
-                null, null, null, null, null, null, null, null, null, null, null, null
+                null, null, null, null, null, null, null, null, null, null, null, null, null
         );
     }
 
@@ -100,6 +104,15 @@ public record RegisterCompanyRequest(
             }
         } catch (Exception e) {
             log.error("Error running reflective validations for Company Request!", e);
+        }
+
+        if (monthlyIncome == null) {
+            return MessageCd.MISSING_COMPANY_MONTHLY_INCOME;
+        }
+        if (monthlyIncome.compareTo(BigDecimal.ZERO) <= 0
+                || monthlyIncome.compareTo(new BigDecimal("999999999999.99")) > 0
+                || monthlyIncome.stripTrailingZeros().scale() > 2) {
+            return MessageCd.INVALID_COMPANY_MONTHLY_INCOME;
         }
 
         MessageCd invalidDocumentMessage = documentType.validate(document);

@@ -11,8 +11,10 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.imprime.ai.api.http.auth.JwtAuthenticated;
 import org.imprime.ai.api.http.request.common.CreateReviewRequest;
+import org.imprime.ai.api.http.request.user.BecomeMakerRequest;
 import org.imprime.ai.api.http.request.user.UpdateUserAvatarRequest;
 import org.imprime.ai.api.http.request.user.UpdateUserProfileRequest;
+import org.imprime.ai.api.http.response.AuthResponse;
 import org.imprime.ai.api.http.response.BaseResponse;
 import org.imprime.ai.api.http.response.PageResponse;
 import org.imprime.ai.api.http.response.common.OrderSummaryResponse;
@@ -70,6 +72,22 @@ public class UserHubController {
     public ResponseEntity<BaseResponse<FullUserDTO>> updateAvatar(
             @Valid @RequestBody(required = false) UpdateUserAvatarRequest request) {
         return BaseResponse.ok(userHubService.updateAvatar(request));
+    }
+
+    @Operation(
+            summary = "Ativar perfil de Maker para o usuário autenticado",
+            description = "Promove a conta atual para Maker utilizando apenas os dados complementares do estúdio, impressoras e empresa, reutilizando documento/endereço já cadastrados quando aplicável e emitindo novos tokens JWT."
+    )
+    @ApiResponses(value = {
+            @ApiResponse(responseCode = "200", description = "Perfil de Maker ativado com sucesso"),
+            @ApiResponse(responseCode = "400", description = "Dados do estúdio ou endereço inválidos", content = @Content(schema = @Schema(implementation = BaseResponse.class))),
+            @ApiResponse(responseCode = "401", description = "Token JWT ausente, inválido ou expirado", content = @Content(schema = @Schema(implementation = BaseResponse.class))),
+            @ApiResponse(responseCode = "409", description = "Usuário já possui perfil de Maker ativo", content = @Content(schema = @Schema(implementation = BaseResponse.class)))
+    })
+    @PostMapping("/become-maker")
+    public ResponseEntity<BaseResponse<AuthResponse>> becomeMaker(
+            @RequestBody(required = false) BecomeMakerRequest request) {
+        return BaseResponse.ok(userHubService.becomeMaker(request));
     }
 
     @Operation(

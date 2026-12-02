@@ -121,6 +121,9 @@ public class CompanyService {
         company.setSupportsExpressOrders(supportsExpress);
         company.setMinLayerHeightMm(request.minLayerHeightMm());
         company.setTechnicalNotes(CatalogDtoMapper.trimToNull(request.technicalNotes(), 500));
+        if (request.monthlyIncome() != null) {
+            company.setMonthlyIncome(request.monthlyIncome().setScale(2, RoundingMode.HALF_UP));
+        }
 
         List<RegisterMakerPrinterRequest> requestedPrinters = resolveRequestedPrinters(request);
         List<PreparedAsset> preparedAssets = new ArrayList<>();

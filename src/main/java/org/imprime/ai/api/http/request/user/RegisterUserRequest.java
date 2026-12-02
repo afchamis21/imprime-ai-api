@@ -14,6 +14,8 @@ import org.imprime.ai.api.validator.annotations.Required;
 import org.imprime.ai.api.validator.annotations.StringLength;
 import org.imprime.ai.api.validator.reflection.ValidatorEngine;
 
+import java.time.LocalDate;
+
 @Slf4j
 @Schema(description = "Dados para cadastro de um novo usuário (cliente ou Maker)")
 public record RegisterUserRequest(
@@ -59,6 +61,10 @@ public record RegisterUserRequest(
 //        @PhoneNumber(invalidPhoneNumberMessage = MessageCd.INVALID_USER_PHONE_NUMBER)
         String phoneNumber,
 
+        @Schema(description = "Data de nascimento do usuário (YYYY-MM-DD)", example = "1995-05-15", requiredMode = Schema.RequiredMode.REQUIRED)
+        @Required(message = MessageCd.MISSING_USER_BIRTH_DATE)
+        LocalDate birthDate,
+
         @Schema(description = "Endereço principal do usuário", requiredMode = Schema.RequiredMode.REQUIRED)
         @Required(message = MessageCd.MISSING_USER_ADDRESS)
         RegisterAddressRequest address,
@@ -83,6 +89,13 @@ public record RegisterUserRequest(
             }
         } catch (Exception e) {
             log.error("Error running reflective validations for User Request!", e);
+        }
+
+        if (birthDate == null) {
+            return MessageCd.MISSING_USER_BIRTH_DATE;
+        }
+        if (!birthDate.isBefore(LocalDate.now()) || birthDate.isBefore(LocalDate.of(1900, 1, 1))) {
+            return MessageCd.INVALID_USER_BIRTH_DATE;
         }
 
         if (!password.equals(confirmPassword)) {

@@ -225,4 +225,7 @@ public class Company extends Auditable {
     @Column(name = "ASAAS_REGISTERED_AT")
     private Instant asaasRegisteredAt;
 
+    @Column(name = "MONTHLY_INCOME", precision = 14, scale = 2)
+    private BigDecimal monthlyIncome;
+
 }

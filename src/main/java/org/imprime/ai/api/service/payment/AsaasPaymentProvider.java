@@ -1,5 +1,6 @@
 package org.imprime.ai.api.service.payment;
 
+import lombok.extern.slf4j.Slf4j;
 import org.imprime.ai.api.config.AsaasProperties;
 import org.imprime.ai.api.model.enums.MessageCd;
 import org.imprime.ai.api.model.exception.BadRequestException;
@@ -30,6 +31,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
+@Slf4j
 @Component
 class AsaasPaymentProvider implements PaymentProvider {
     private final AsaasProperties properties;
@@ -51,6 +53,10 @@ class AsaasPaymentProvider implements PaymentProvider {
         if (!StringUtils.hasText(properties.getWebhookUrl()) || !StringUtils.hasText(properties.getWebhookEmail())
                 || properties.getWebhookToken() == null
                 || properties.getWebhookToken().length() < 32) {
+            log.warn("Subconta Asaas não criada: configure ASAAS_WEBHOOK_URL, ASAAS_WEBHOOK_EMAIL e "
+                    + "ASAAS_WEBHOOK_TOKEN (mínimo 32 caracteres). urlPresente={}, emailPresente={}, tokenValido={}",
+                    StringUtils.hasText(properties.getWebhookUrl()), StringUtils.hasText(properties.getWebhookEmail()),
+                    properties.getWebhookToken() != null && properties.getWebhookToken().length() >= 32);
             throw new PaymentGatewayException(true);
         }
         Map<String, Object> body = new LinkedHashMap<>();
@@ -266,17 +272,41 @@ class AsaasPaymentProvider implements PaymentProvider {
     }
 
     private JsonNode call(HttpMethod method, String path, String key, Object body) {
-        if (!StringUtils.hasText(key)) throw new PaymentGatewayException(true);
+        if (!StringUtils.hasText(key)) {
+            log.warn("Chamada Asaas {} {} não enviada: chave de API ausente (ASAAS_API_KEY ou chave da subconta)",
+                    method, logPath(path));
+            throw new PaymentGatewayException(true);
+        }
         try {
             var request = client.method(method).uri(path).header("access_token", key).accept(MediaType.APPLICATION_JSON);
             if (body != null) request.contentType(body instanceof MultiValueMap ? MediaType.MULTIPART_FORM_DATA : MediaType.APPLICATION_JSON).body(body);
             return Objects.requireNonNullElseGet(request.retrieve().body(JsonNode.class), json::createObjectNode);
         } catch (RestClientResponseException ex) {
             int status = ex.getStatusCode().value();
+            log.warn("Asaas recusou {} {}: HTTP {} {}", method, logPath(path), status, errorSummary(ex));
             throw new PaymentGatewayException(status == 400 || status == 401 || status == 403
                     || status == 404 || status == 422);
         } catch (RestClientException ex) {
+            log.warn("Falha de comunicação com o Asaas em {} {}: {}", method, logPath(path), ex.getMessage());
             throw new PaymentGatewayException();
+        }
+    }
+
+    /** Caminho sem identificadores, para não registrar ids de contas e pagamentos. */
+    private static String logPath(String path) {
+        return path.replaceAll("/[a-zA-Z0-9_-]*\\d[a-zA-Z0-9_-]*", "/{id}");
+    }
+
+    /** Códigos e descrições de erro do Asaas ({"errors":[{"code","description"}]}), sem o corpo enviado. */
+    private String errorSummary(RestClientResponseException ex) {
+        try {
+            JsonNode errors = json.readTree(ex.getResponseBodyAsString()).path("errors");
+            if (!errors.isArray() || errors.isEmpty()) return "";
+            List<String> parts = new java.util.ArrayList<>();
+            errors.forEach(error -> parts.add(error.path("code").asText() + ": " + error.path("description").asText()));
+            return String.join("; ", parts);
+        } catch (JacksonException | IllegalArgumentException e) {
+            return "";
         }
     }
 

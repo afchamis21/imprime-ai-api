@@ -4,18 +4,23 @@ import jakarta.validation.constraints.*;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 
+/**
+ * Dados do titular da subconta. Campos já registrados no cadastro do maker (documento, nome,
+ * contato, endereço, data de nascimento do titular PF e renda/faturamento mensal) podem ser
+ * omitidos: o servidor usa os dados armazenados e ignora os enviados.
+ */
 public record SellerFinancialRegistration(
-        @NotBlank @Size(max = 150) String name,
-        @NotBlank @Size(max = 24) String document,
-        @NotBlank @Email @Size(max = 150) String email,
-        @NotBlank @Pattern(regexp = "[0-9 ()+.-]{10,20}") String phone,
-        @NotBlank @Size(max = 150) String address,
-        @NotBlank @Size(max = 20) String addressNumber,
+        @Size(max = 150) String name,
+        @Size(max = 24) String document,
+        @Email @Size(max = 150) String email,
+        @Pattern(regexp = "[0-9 ()+.-]{10,20}") String phone,
+        @Size(max = 150) String address,
+        @Size(max = 20) String addressNumber,
         @Size(max = 100) String complement,
-        @NotBlank @Size(max = 100) String neighborhood,
-        @NotBlank @Pattern(regexp = "[0-9]{5}-?[0-9]{3}") String postalCode,
+        @Size(max = 100) String neighborhood,
+        @Pattern(regexp = "[0-9]{5}-?[0-9]{3}") String postalCode,
         @Past LocalDate birthDate,
         @Pattern(regexp = "MEI|LIMITED|INDIVIDUAL|ASSOCIATION") String companyType,
-        @NotNull @DecimalMin(value = "0", inclusive = false) @Digits(integer = 12, fraction = 2) BigDecimal monthlyIncome,
-        @NotBlank @Size(max = 24) String pixKey
+        @DecimalMin(value = "0", inclusive = false) @Digits(integer = 12, fraction = 2) BigDecimal monthlyIncome,
+        @Size(max = 24) String pixKey
 ) {}

@@ -37,7 +37,7 @@ secret/**
 !secret/*.cfg.example
 
 .env
-.env-prod
+.env.prod
 
 # Devenv
 .devenv*
