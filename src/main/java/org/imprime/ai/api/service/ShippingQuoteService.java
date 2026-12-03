@@ -3,6 +3,7 @@ package org.imprime.ai.api.service;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.imprime.ai.api.http.ServiceContext;
 import org.imprime.ai.api.http.request.payment.CalculateShippingQuotesRequest;
 import org.imprime.ai.api.http.request.payment.CheckoutItemRequest;
@@ -39,7 +40,9 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.Function;
+import java.util.stream.Collectors;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class ShippingQuoteService {
@@ -85,6 +88,7 @@ public class ShippingQuoteService {
     private final ProductRepository productRepository;
     private final UserRepository userRepository;
     private final ObjectMapper objectMapper;
+    private final MakerShippingConfigService makerShippingConfigService;
 
     public ShippingQuotesResponse calculate(CalculateShippingQuotesRequest request) {
         User buyer = ServiceContext.getUserOrThrow();
@@ -117,7 +121,14 @@ public class ShippingQuoteService {
                     .orElseThrow(() -> new BadRequestException(MessageCd.VALIDATION_ERROR));
             Address origin = resolveCompanyAddress(company);
             User sender = company.getOwnerId() == null ? null : userRepository.findById(company.getOwnerId()).orElse(null);
+            List<Integer> allowedServices = makerShippingConfigService.resolveAllowedServiceIds(company);
+            if (allowedServices.isEmpty()) {
+                log.info("Maker {} desabilitou todas as transportadoras; cotação ignorada.", company.getId());
+                vendors.add(new ShippingQuotesResponse.VendorQuotes(company.getGuid(), company.getName(), List.of()));
+                continue;
+            }
             Map<String, Object> payload = buildCalculatePayload(company, sender, buyer, origin, destination, group.getValue());
+            payload.put("services", joinServiceIds(allowedServices));
             List<ShippingQuotesResponse.ShippingOption> options = fetchAndPersistOptions(
                     buyer,
                     company,
@@ -125,7 +136,8 @@ public class ShippingQuoteService {
                     payload,
                     null,
                     row -> buildCartPayload(company, sender, buyer, origin, destination, group.getValue(), row),
-                    false
+                    false,
+                    allowedServices
             );
             vendors.add(new ShippingQuotesResponse.VendorQuotes(company.getGuid(), company.getName(), options));
         }
@@ -156,6 +168,12 @@ public class ShippingQuoteService {
             throw new BadRequestException(MessageCd.MISSING_COMPANY_ADDRESS);
         }
 
+        List<Integer> allowedServices = makerShippingConfigService.resolveAllowedServiceIds(company);
+        if (allowedServices.isEmpty()) {
+            log.info("Maker {} desabilitou todas as transportadoras; cotação de chat ignorada.", company.getId());
+            return new ChatOfferCalculationResult(origin.getZipCode(), List.of());
+        }
+
         User sender = company.getOwnerId() == null ? null : userRepository.findById(company.getOwnerId()).orElse(null);
         BigDecimal insuredValue = serviceAmount.setScale(2, RoundingMode.HALF_UP);
         Map<String, Object> baseVolume = buildDirectOfferVolume(offerMessage);
@@ -167,6 +185,7 @@ public class ShippingQuoteService {
         payload.put("to", contactAddress(buyer.getFullName(), buyer, null, destination, false));
         payload.put("volumes", List.of(calculateVolume));
         payload.put("options", Map.of("receipt", false, "own_hand", false));
+        payload.put("services", joinServiceIds(allowedServices));
 
         List<ShippingQuotesResponse.ShippingOption> options = fetchAndPersistOptions(
                 buyer,
@@ -175,7 +194,8 @@ public class ShippingQuoteService {
                 payload,
                 offerMessage.getGuid(),
                 row -> buildChatOfferCartPayload(company, sender, buyer, origin, destination, baseVolume, insuredValue, projectTitle, row),
-                true
+                true,
+                allowedServices
         );
         options = options.stream()
                 .sorted(Comparator.comparing(ShippingQuotesResponse.ShippingOption::price)
@@ -191,7 +211,8 @@ public class ShippingQuoteService {
             Map<String, Object> payload,
             String chatMessageGuid,
             Function<JsonNode, Map<String, Object>> cartPayloadBuilder,
-            boolean wrapGatewayFailure
+            boolean wrapGatewayFailure,
+            List<Integer> allowedServices
     ) {
         JsonNode response;
         try {
@@ -204,9 +225,22 @@ public class ShippingQuoteService {
         }
         JsonNode rows = response != null && response.isArray() ? response : response == null ? null : response.path("data");
         List<ShippingQuotesResponse.ShippingOption> options = new ArrayList<>();
+        if (rows == null || !rows.isArray()) {
+            log.warn("Melhor Envio calculate returned no service list for company {}: {}",
+                    company.getId(), abbreviate(response));
+        }
         if (rows != null && rows.isArray()) {
             for (JsonNode row : rows) {
-                if (row.hasNonNull("error") || !row.hasNonNull("id")) continue;
+                if (row.hasNonNull("error") || !row.hasNonNull("id")) {
+                    log.warn("Melhor Envio service discarded for company {} (service {} - {}): {}",
+                            company.getId(), row.path("id").asText("?"), row.path("name").asText("?"),
+                            row.path("error").asText("<missing id>"));
+                    continue;
+                }
+                int serviceId = row.path("id").asInt(-1);
+                if (allowedServices != null && !allowedServices.isEmpty() && !allowedServices.contains(serviceId)) {
+                    continue;
+                }
                 BigDecimal price = decimal(row.path("custom_price"), row.path("price"));
                 if (price == null || price.signum() < 0) continue;
                 String serviceName = text(row.path("name"), "Serviço Melhor Envio");
@@ -218,7 +252,7 @@ public class ShippingQuoteService {
                 quote.setBuyerId(buyer.getId());
                 quote.setVendorId(company.getId());
                 quote.setDeliveryAddressId(destination.getId());
-                quote.setServiceId(row.path("id").asInt());
+                quote.setServiceId(serviceId);
                 quote.setServiceName(serviceName);
                 quote.setCarrierName(carrier);
                 quote.setQuotePrice(price.setScale(2, RoundingMode.HALF_UP));
@@ -293,6 +327,7 @@ public class ShippingQuoteService {
         cart.put("products", products);
         cart.put("volumes", extractCartVolumes(quoteRow, lines));
         cart.put("options", options);
+        applyConfiguredAgency(cart, company, quoteRow);
         return cart;
     }
 
@@ -327,7 +362,42 @@ public class ShippingQuoteService {
         cart.put("products", products);
         cart.put("volumes", extractCartVolumes(quoteRow, () -> new LinkedHashMap<>(baseVolume)));
         cart.put("options", options);
+        applyConfiguredAgency(cart, company, quoteRow);
         return cart;
+    }
+
+    private void applyConfiguredAgency(Map<String, Object> cart, Company company, JsonNode quoteRow) {
+        if (company == null || company.getId() == null || quoteRow == null) {
+            return;
+        }
+        int quoteCompanyId = quoteRow.path("company").path("id").asInt(-1);
+        int serviceId = quoteRow.path("id").asInt(-1);
+        String carrierName = quoteRow.path("company").path("name").asText("");
+        int carrierCompanyId = resolveCarrierCompanyId(quoteCompanyId, serviceId, carrierName);
+        if (carrierCompanyId <= 0 || isCorreiosCarrier(carrierCompanyId, serviceId, carrierName)) {
+            return;
+        }
+        makerShippingConfigService
+                .findConfiguredAgency(company.getId(), carrierCompanyId, serviceId > 0 ? serviceId : null)
+                .ifPresent(configured -> cart.put("agency", configured.agencyId()));
+    }
+
+    private static String joinServiceIds(List<Integer> serviceIds) {
+        return serviceIds.stream().map(String::valueOf).collect(Collectors.joining(","));
+    }
+
+    static int resolveCarrierCompanyId(int quoteCompanyId, int serviceId, String carrierName) {
+        if (quoteCompanyId > 0) {
+            return quoteCompanyId;
+        }
+        if (isCorreiosCarrier(quoteCompanyId, serviceId, carrierName)) {
+            return 1;
+        }
+        if (serviceId == 3 || serviceId == 4 || serviceId == 27
+                || (carrierName != null && carrierName.toLowerCase(Locale.ROOT).contains("jadlog"))) {
+            return 2;
+        }
+        return -1;
     }
 
     private Map<String, Object> buildDirectOfferVolume(ChatMessage offerMessage) {
@@ -561,6 +631,12 @@ public class ShippingQuoteService {
         } catch (Exception exception) {
             throw new IllegalStateException("Não foi possível salvar o snapshot da cotação.", exception);
         }
+    }
+
+    private static String abbreviate(JsonNode node) {
+        if (node == null) return "<null>";
+        String text = node.toString();
+        return text.length() > 600 ? text.substring(0, 600) + "..." : text;
     }
 
     private BigDecimal decimal(JsonNode preferred, JsonNode fallback) {

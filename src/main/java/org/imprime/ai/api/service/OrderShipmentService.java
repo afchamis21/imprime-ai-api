@@ -8,7 +8,9 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.client.RestClientResponseException;
 import org.imprime.ai.api.http.ServiceContext;
+import org.imprime.ai.api.http.request.order.GenerateShipmentRequest;
 import org.imprime.ai.api.http.response.order.OrderShipmentResponse;
+import org.imprime.ai.api.http.response.shipping.ShippingAgencyResponse;
 import org.imprime.ai.api.model.Address;
 import org.imprime.ai.api.model.Order;
 import org.imprime.ai.api.model.OrderShipment;
@@ -37,6 +39,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 
 @Slf4j
 @Service
@@ -48,6 +51,8 @@ public class OrderShipmentService {
     private final OrderStatusService orderStatusService;
     private final AddressRepository addressRepository;
     private final ObjectMapper objectMapper;
+    private final MakerShippingConfigService makerShippingConfigService;
+    private final MelhorEnvioCatalogService melhorEnvioCatalogService;
 
     @Transactional
     public void confirmWebhookDelivery(String externalOrderId, JsonNode data) {
@@ -62,6 +67,11 @@ public class OrderShipmentService {
 
     @Transactional
     public OrderShipmentResponse generate(String orderGuid) {
+        return generate(orderGuid, null);
+    }
+
+    @Transactional
+    public OrderShipmentResponse generate(String orderGuid, GenerateShipmentRequest request) {
         Order order = loadOrder(orderGuid);
         requireMaker(order);
         if (order.getPaymentProvider() != null && order.getPaymentConfirmedAt() == null) {
@@ -103,7 +113,10 @@ public class OrderShipmentService {
                     return response(order, List.of(shipment));
                 }
 
-                resolveAgencyIfRequired(cartPayload, quoteNode, order);
+                if (!resolveAgencyIfRequired(cartPayload, quoteNode, order, shipment, request)) {
+                    shipmentRepository.save(shipment);
+                    return response(order, List.of(shipment));
+                }
                 lastCartPayload = cartPayload;
                 shipment.setPackageSnapshotJson(writeJsonOrFallback(cartPayload, shipment.getPackageSnapshotJson()));
                 shipment.setShipmentStatus(OrderShipmentStatus.CART_PENDING);
@@ -791,74 +804,166 @@ public class OrderShipmentService {
         return docObj == null ? "" : ShippingQuoteService.digitsOnly(String.valueOf(docObj));
     }
 
-    private void resolveAgencyIfRequired(Map<String, Object> cartPayload, JsonNode quoteNode, Order order) {
-        if (cartPayload.get("agency") != null) {
-            return;
-        }
-        int quoteCompanyId = quoteNode != null ? quoteNode.path("company").path("id").asInt(-1) : -1;
-        int serviceId = order.getShippingServiceId() == null ? -1 : order.getShippingServiceId();
-        String carrierName = order.getCarrierName() != null
-                ? order.getCarrierName()
-                : quoteNode == null ? "" : quoteNode.path("company").path("name").asText("");
-        if (ShippingQuoteService.isCorreiosCarrier(quoteCompanyId, serviceId, carrierName)) {
+    private boolean resolveAgencyIfRequired(
+            Map<String, Object> cartPayload,
+            JsonNode quoteNode,
+            Order order,
+            OrderShipment shipment,
+            GenerateShipmentRequest request
+    ) {
+        int carrierCompanyId = resolveCarrierCompanyId(quoteNode, order);
+        Integer serviceId = order.getShippingServiceId();
+        String carrierName = resolveCarrierName(quoteNode, order);
+        boolean requiresAgency = melhorEnvioCatalogService.requiresAgency(carrierCompanyId, serviceId, carrierName);
+
+        if (!requiresAgency) {
             // Melhor Envio /api/v2/me/cart returns HTTP 500 when agency is omitted for Correios.
             cartPayload.put("agency", 1);
-            return;
+            shipment.setAgencyId(null);
+            shipment.setAgencySnapshotJson(null);
+            return true;
         }
-        int companyId = quoteCompanyId;
-        if (companyId <= 0 && ((serviceId == 3 || serviceId == 4)
-                || (carrierName != null && carrierName.toLowerCase(Locale.ROOT).contains("jadlog")))) {
-            companyId = 2;
+        if (carrierCompanyId <= 0) {
+            shipment.setShipmentStatus(OrderShipmentStatus.SELECTED);
+            shipment.setLastError("Não foi possível identificar a transportadora deste pedido para selecionar o ponto de postagem.");
+            return false;
         }
-        if (companyId <= 0) {
-            return;
-        }
-        Map<?, ?> fromMap = cartPayload.get("from") instanceof Map<?, ?> map ? map : null;
-        String state = fromMap == null ? "" : sanitizeQueryParamValue(fromMap.get("state_abbr"));
-        String city = fromMap == null ? "" : sanitizeQueryParamValue(fromMap.get("city"));
 
-        List<String> candidates = new ArrayList<>();
-        if (!state.isBlank() && !city.isBlank()) {
-            candidates.add("/api/v2/me/shipment/agencies?company=" + companyId + "&country=BR&state=" + state + "&city=" + city);
-        }
-        if (!state.isBlank()) {
-            candidates.add("/api/v2/me/shipment/agencies?company=" + companyId + "&country=BR&state=" + state);
-        }
-        candidates.add("/api/v2/me/shipment/agencies?company=" + companyId);
+        Address originAddress = resolveOriginAddress(order, cartPayload);
 
-        for (String path : candidates) {
-            try {
-                JsonNode response = melhorEnvioClient.get(path);
-                Integer agencyId = extractAvailableAgencyId(response);
-                if (agencyId != null) {
-                    cartPayload.put("agency", agencyId);
-                    return;
-                }
-            } catch (RuntimeException exception) {
-                log.warn("Could not resolve Melhor Envio agency via {} ({}): {}",
-                        path, exception.getClass().getSimpleName(), exception.getMessage());
+        if (request != null && request.agencyId() != null) {
+            if (request.agencyId() <= 0) {
+                shipment.setShipmentStatus(OrderShipmentStatus.SELECTED);
+                shipment.setLastError("O ponto de postagem selecionado não é válido.");
+                return false;
             }
+            Optional<ShippingAgencyResponse> overrideOpt;
+            try {
+                overrideOpt = melhorEnvioCatalogService.findAgency(
+                        carrierCompanyId, request.agencyState(), request.agencyId(), originAddress);
+            } catch (RuntimeException exception) {
+                log.warn("Falha ao validar ponto de postagem override {} ({}): {}",
+                        request.agencyId(), exception.getClass().getSimpleName(), exception.getMessage());
+                shipment.setShipmentStatus(OrderShipmentStatus.SELECTED);
+                shipment.setLastError("Não foi possível validar o ponto de postagem no Melhor Envio. Tente novamente.");
+                return false;
+            }
+            if (overrideOpt.isEmpty() || !agencySupportsService(overrideOpt.get(), serviceId)) {
+                shipment.setShipmentStatus(OrderShipmentStatus.SELECTED);
+                shipment.setLastError("O ponto de postagem selecionado não foi encontrado ou não atende o serviço deste pedido.");
+                return false;
+            }
+            ShippingAgencyResponse chosen = overrideOpt.get();
+            cartPayload.put("agency", chosen.id());
+            shipment.setAgencyId(chosen.id());
+            shipment.setAgencySnapshotJson(writeJsonOrFallback(chosen, null));
+            shipment.setLastError(null);
+            return true;
+        }
+
+        Optional<MakerShippingConfigService.ConfiguredAgency> configuredOpt = makerShippingConfigService
+                .findConfiguredAgency(order.getVendorId(), carrierCompanyId, serviceId);
+        if (configuredOpt.isPresent()) {
+            MakerShippingConfigService.ConfiguredAgency configured = configuredOpt.get();
+            cartPayload.put("agency", configured.agencyId());
+            shipment.setAgencyId(configured.agencyId());
+            shipment.setAgencySnapshotJson(configured.agency() != null
+                    ? writeJsonOrFallback(configured.agency(), null) : null);
+            shipment.setLastError(null);
+            return true;
+        }
+
+        Integer snapshotAgencyId = parseAgencyId(cartPayload.get("agency"));
+        if (snapshotAgencyId != null && snapshotAgencyId > 0) {
+            cartPayload.put("agency", snapshotAgencyId);
+            shipment.setAgencyId(snapshotAgencyId);
+            try {
+                melhorEnvioCatalogService.findAgency(carrierCompanyId, null, snapshotAgencyId, originAddress)
+                        .ifPresent(found -> shipment.setAgencySnapshotJson(writeJsonOrFallback(found, null)));
+            } catch (RuntimeException ignored) {
+                // Keep snapshot agency ID even if catalog lookup fails.
+            }
+            shipment.setLastError(null);
+            return true;
+        }
+
+        Optional<ShippingAgencyResponse> nearestOpt;
+        try {
+            nearestOpt = melhorEnvioCatalogService.findNearestAgencyWithinRadius(
+                    carrierCompanyId, originAddress, serviceId);
+        } catch (RuntimeException exception) {
+            log.warn("Falha ao consultar ponto de postagem próximo para pedido {} ({}): {}",
+                    order.getGuid(), exception.getClass().getSimpleName(), exception.getMessage());
+            shipment.setShipmentStatus(OrderShipmentStatus.SELECTED);
+            shipment.setLastError("Não foi possível consultar os pontos de postagem no Melhor Envio. Selecione um ponto manualmente ou tente novamente.");
+            return false;
+        }
+
+        if (nearestOpt.isEmpty()) {
+            shipment.setShipmentStatus(OrderShipmentStatus.SELECTED);
+            shipment.setLastError("Nenhum ponto de postagem foi encontrado próximo ao endereço da sua loja para esta transportadora. Selecione um ponto manualmente antes de gerar a etiqueta.");
+            return false;
+        }
+
+        ShippingAgencyResponse nearest = nearestOpt.get();
+        cartPayload.put("agency", nearest.id());
+        shipment.setAgencyId(nearest.id());
+        shipment.setAgencySnapshotJson(writeJsonOrFallback(nearest, null));
+        shipment.setLastError(null);
+        return true;
+    }
+
+    private boolean agencySupportsService(ShippingAgencyResponse agency, Integer serviceId) {
+        if (serviceId == null || agency.serviceIds() == null || agency.serviceIds().isEmpty()) {
+            return true;
+        }
+        return agency.serviceIds().contains(serviceId);
+    }
+
+    private Integer parseAgencyId(Object rawAgency) {
+        if (rawAgency == null) return null;
+        try {
+            int val = Integer.parseInt(String.valueOf(rawAgency).trim());
+            return val > 0 ? val : null;
+        } catch (NumberFormatException ignored) {
+            return null;
         }
     }
 
-    private Integer extractAvailableAgencyId(JsonNode response) {
-        if (response == null || response.isMissingNode() || response.isNull()) {
-            return null;
+    private int resolveCarrierCompanyId(JsonNode quoteNode, Order order) {
+        int quoteCompanyId = quoteNode != null ? quoteNode.path("company").path("id").asInt(-1) : -1;
+        int serviceId = order.getShippingServiceId() == null ? -1 : order.getShippingServiceId();
+        String carrierName = resolveCarrierName(quoteNode, order);
+        return ShippingQuoteService.resolveCarrierCompanyId(quoteCompanyId, serviceId, carrierName);
+    }
+
+    private String resolveCarrierName(JsonNode quoteNode, Order order) {
+        if (order.getCarrierName() != null && !order.getCarrierName().isBlank()) {
+            return order.getCarrierName();
         }
-        JsonNode rows = response.isArray() ? response : response.path("data");
-        if (!rows.isArray()) {
-            return null;
-        }
-        for (JsonNode row : rows) {
-            int id = row.path("id").asInt(-1);
-            if (id <= 0) continue;
-            String status = row.path("status").asText("").trim().toLowerCase(Locale.ROOT);
-            if ("unavailable".equals(status) || "inactive".equals(status)) {
-                continue;
+        return quoteNode == null ? "" : quoteNode.path("company").path("name").asText("");
+    }
+
+    private Address resolveOriginAddress(Order order, Map<String, Object> cartPayload) {
+        if (order.getFromAddressId() != null) {
+            Address fromAddr = addressRepository.findById(order.getFromAddressId()).orElse(null);
+            if (fromAddr != null) {
+                return fromAddr;
             }
-            return id;
         }
-        return null;
+        Address companyOrigin = makerShippingConfigService.resolveCompanyOriginAddress(order.getVendorId());
+        if (companyOrigin != null) {
+            return companyOrigin;
+        }
+        Map<?, ?> fromMap = cartPayload != null && cartPayload.get("from") instanceof Map<?, ?> map ? map : null;
+        if (fromMap == null) {
+            return null;
+        }
+        Address fallback = new Address();
+        fallback.setCity(sanitizeQueryParamValue(fromMap.get("city")));
+        fallback.setState(ShippingQuoteService.normalizeBrazilState(sanitizeQueryParamValue(fromMap.get("state_abbr"))));
+        fallback.setZipCode(ShippingQuoteService.digitsOnly(sanitizeQueryParamValue(fromMap.get("postal_code"))));
+        return fallback;
     }
 
     private String sanitizeQueryParamValue(Object raw) {
@@ -989,12 +1094,67 @@ public class OrderShipmentService {
     }
 
     private OrderShipmentResponse response(Order order, List<OrderShipment> shipments) {
-        return new OrderShipmentResponse(order.getCarrierName(), order.getShippingServiceName(), order.getTrackingCode(),
-                order.getTrackingStatus(), order.getTrackingUrl(), shipments.stream().map(shipment ->
-                new OrderShipmentResponse.ShipmentPackageResponse(shipment.getGuid(),
-                        shipment.getShipmentStatus() == null ? null : shipment.getShipmentStatus().name(),
-                        shipment.getPackageNumber(), shipment.getLabelExpiresAt(), shipment.getLastError()))
-                .toList());
+        JsonNode quoteNode = null;
+        if (order.getShippingQuoteSnapshotJson() != null && !order.getShippingQuoteSnapshotJson().isBlank()) {
+            try {
+                quoteNode = objectMapper.readTree(order.getShippingQuoteSnapshotJson()).path("quote");
+            } catch (Exception ignored) {
+            }
+        }
+        int resolvedCompanyId = resolveCarrierCompanyId(quoteNode, order);
+        Integer carrierCompanyId = resolvedCompanyId > 0 ? resolvedCompanyId : null;
+        Integer serviceId = order.getShippingServiceId();
+        String carrierName = resolveCarrierName(quoteNode, order);
+        boolean requiresAgency = (serviceId != null || carrierCompanyId != null || !carrierName.isBlank())
+                && melhorEnvioCatalogService.requiresAgency(carrierCompanyId, serviceId, carrierName);
+
+        ShippingAgencyResponse dropoffAgency = null;
+        for (OrderShipment shipment : shipments) {
+            if (shipment.getAgencySnapshotJson() != null && !shipment.getAgencySnapshotJson().isBlank()) {
+                dropoffAgency = parseAgencySnapshot(shipment.getAgencySnapshotJson());
+                if (dropoffAgency != null) {
+                    break;
+                }
+            }
+        }
+        if (dropoffAgency == null && requiresAgency && carrierCompanyId != null) {
+            dropoffAgency = makerShippingConfigService
+                    .findConfiguredAgency(order.getVendorId(), carrierCompanyId, serviceId)
+                    .map(MakerShippingConfigService.ConfiguredAgency::agency)
+                    .orElse(null);
+        }
+
+        return new OrderShipmentResponse(
+                order.getCarrierName(),
+                order.getShippingServiceName(),
+                carrierCompanyId,
+                serviceId,
+                requiresAgency,
+                order.getTrackingCode(),
+                order.getTrackingStatus(),
+                order.getTrackingUrl(),
+                dropoffAgency,
+                shipments.stream().map(shipment ->
+                        new OrderShipmentResponse.ShipmentPackageResponse(
+                                shipment.getGuid(),
+                                shipment.getShipmentStatus() == null ? null : shipment.getShipmentStatus().name(),
+                                shipment.getPackageNumber(),
+                                shipment.getLabelExpiresAt(),
+                                shipment.getLastError()
+                        ))
+                        .toList()
+        );
+    }
+
+    private ShippingAgencyResponse parseAgencySnapshot(String json) {
+        if (json == null || json.isBlank()) {
+            return null;
+        }
+        try {
+            return objectMapper.readValue(json, ShippingAgencyResponse.class);
+        } catch (Exception ignored) {
+            return null;
+        }
     }
 
     private Order loadOrder(String orderGuid) {

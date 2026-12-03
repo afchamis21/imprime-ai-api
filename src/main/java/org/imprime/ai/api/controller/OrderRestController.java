@@ -11,6 +11,7 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.imprime.ai.api.http.auth.JwtAuthenticated;
 import org.imprime.ai.api.http.request.common.CreateReviewRequest;
+import org.imprime.ai.api.http.request.order.GenerateShipmentRequest;
 import org.imprime.ai.api.http.request.order.UpdateOrderStatusRequest;
 import org.imprime.ai.api.http.request.order.StartOrderRequest;
 import org.springframework.web.multipart.MultipartFile;
@@ -106,8 +107,9 @@ public class OrderRestController {
     @Operation(summary = "Gerar etiqueta do pedido", description = "Cria, compra e solicita a geração do envio selecionado pelo comprador usando a carteira central do Melhor Envio.")
     @PostMapping("/{orderGuid}/shipment")
     public ResponseEntity<BaseResponse<OrderShipmentResponse>> generateOrderShipment(
-            @Parameter(description = "GUID do pedido", required = true) @PathVariable String orderGuid) {
-        return BaseResponse.ok(orderShipmentService.generate(orderGuid));
+            @Parameter(description = "GUID do pedido", required = true) @PathVariable String orderGuid,
+            @RequestBody(required = false) GenerateShipmentRequest request) {
+        return BaseResponse.ok(orderShipmentService.generate(orderGuid, request));
     }
 
     @Operation(summary = "Baixar etiqueta do pedido", description = "Faz o streaming autenticado do PDF da etiqueta para o Maker do pedido.")

@@ -229,7 +229,15 @@ public enum MessageCd implements CodeAttribute {
     INVALID_PAYMENT_METHOD("PAY_006"),
     SHIPPING_QUOTE_INVALID("PAY_007"),
     CHECKOUT_OWN_STORE("PAY_008"),
-    CHECKOUT_ITEM_UNAVAILABLE("PAY_009");
+    CHECKOUT_ITEM_UNAVAILABLE("PAY_009"),
+    //endregion
+
+    //region Shipping Configuration & Agencies
+    SHIPPING_AGENCY_REQUIRED("SHP_001"),
+    SHIPPING_AGENCY_INCOMPATIBLE("SHP_002"),
+    SHIPPING_AGENCY_UNAVAILABLE("SHP_003"),
+    SHIPPING_CARRIER_NOT_FOUND("SHP_004"),
+    SHIPPING_SERVICE_REQUIRED("SHP_005");
     //endregion
     private final String code;
 
