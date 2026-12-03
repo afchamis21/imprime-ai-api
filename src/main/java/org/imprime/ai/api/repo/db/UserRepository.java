@@ -14,6 +14,8 @@ import java.util.Optional;
 public interface UserRepository extends JpaRepository<User, Long> {
     Optional<User> findUserByEmail(String email);
 
+    Optional<User> findUserByEmailIgnoreCase(String email);
+
     Optional<User> findUserByGuid(String guid);
 
     List<User> findAllByStatus(StatusCd statusCd);
@@ -23,6 +25,8 @@ public interface UserRepository extends JpaRepository<User, Long> {
     long countByRoleAndStatus(UserRole role, StatusCd status);
 
     boolean existsUserByEmail(String email);
+
+    boolean existsUserByEmailIgnoreCase(String email);
 
     boolean existsUserByEmailAndIdNot(String email, Long id);
 

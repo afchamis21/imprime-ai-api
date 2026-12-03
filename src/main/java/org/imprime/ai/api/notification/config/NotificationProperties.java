@@ -65,6 +65,13 @@ public class NotificationProperties {
     public static class Security {
         private Duration passwordResetTtl = Duration.ofMinutes(30);
         private Duration emailVerificationTtl = Duration.ofHours(24);
+        private Duration registrationCodeTtl = Duration.ofMinutes(10);
+        private Duration registrationProofTtl = Duration.ofMinutes(30);
+        private Duration registrationResendCooldown = Duration.ofSeconds(60);
+        private int registrationMaxAttempts = 5;
+        private int registrationMaxSendsPerEmailPerHour = 5;
+        private int registrationMaxSendsPerIpPerHour = 20;
+        private Duration registrationRetention = Duration.ofHours(24);
     }
 
     public String normalizedBaseUrl() {

@@ -146,12 +146,16 @@ class MarketplaceNotificationComposerTest {
         List<EmailQueueMessage> changed = accountComposer.buildSecurityEmail(new SecurityEmailNotificationEvent(
                 SecurityEmailType.PASSWORD_CHANGED, 1L, buyer.getEmail(), buyer.getFirstName(),
                 null, Instant.parse("2026-11-27T14:10:00Z")));
+        EmailQueueMessage registrationOtp = accountComposer.buildRegistrationOtpEmail(
+                buyer.getEmail(), buyer.getFirstName(), "482913", java.time.Duration.ofMinutes(10),
+                Instant.parse("2026-12-03T12:00:00Z"));
 
         assertRenderedOk(buyerWelcome.get(0), "marketplace");
         assertRenderedOk(makerWelcome.get(0), "Maker3D Lab");
         assertRenderedOk(verify.get(0), "/verify-email?token=verify%2Btok");
         assertRenderedOk(reset.get(0), "/reset-password?token=reset%2Btok");
         assertRenderedOk(changed.get(0), "alterada");
+        assertRenderedOk(registrationOtp, "482913");
     }
 
     @Test

@@ -29,6 +29,10 @@ class RegisterUserRequestValidationTest {
     }
 
     private static RegisterUserRequest userRequest(LocalDate birthDate) {
+        return userRequest(birthDate, "valid-verification-token");
+    }
+
+    private static RegisterUserRequest userRequest(LocalDate birthDate, String emailVerificationToken) {
         return new RegisterUserRequest(
                 "Lucas",
                 "Amorim",
@@ -46,7 +50,21 @@ class RegisterUserRequestValidationTest {
                 true,
                 "v1",
                 true,
-                "v1"
+                "v1",
+                emailVerificationToken
+        );
+    }
+
+    @Test
+    void requiresEmailVerificationToken() {
+        LocalDate validBirthDate = LocalDate.of(1995, 5, 15);
+        assertEquals(
+                MessageCd.REGISTRATION_EMAIL_VERIFICATION_REQUIRED,
+                userRequest(validBirthDate, null).getInvalidReason()
+        );
+        assertEquals(
+                MessageCd.REGISTRATION_EMAIL_VERIFICATION_REQUIRED,
+                userRequest(validBirthDate, "   ").getInvalidReason()
         );
     }
 

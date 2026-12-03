@@ -7,19 +7,26 @@ import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
+import org.imprime.ai.api.http.ServiceContext;
 import org.imprime.ai.api.http.auth.JwtAuthenticated;
 import org.imprime.ai.api.http.auth.SkipAuth;
+import org.imprime.ai.api.http.request.auth.ConfirmRegistrationEmailCodeRequest;
 import org.imprime.ai.api.http.request.auth.ForgotPasswordRequest;
 import org.imprime.ai.api.http.request.auth.LoginRequest;
 import org.imprime.ai.api.http.request.auth.RefreshTokenRequest;
 import org.imprime.ai.api.http.request.auth.ResetPasswordRequest;
+import org.imprime.ai.api.http.request.auth.SendRegistrationEmailCodeRequest;
 import org.imprime.ai.api.http.request.auth.VerifyEmailRequest;
 import org.imprime.ai.api.http.request.user.RegisterUserRequest;
 import org.imprime.ai.api.http.response.AuthResponse;
 import org.imprime.ai.api.http.response.BaseResponse;
 import org.imprime.ai.api.http.response.MessageStatusResponse;
+import org.imprime.ai.api.http.response.auth.ConfirmRegistrationEmailCodeResponse;
+import org.imprime.ai.api.http.response.auth.SendRegistrationEmailCodeResponse;
 import org.imprime.ai.api.notification.security.AccountSecurityService;
+import org.imprime.ai.api.notification.security.RegistrationEmailVerificationService;
 import org.imprime.ai.api.service.AuthService;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseEntity;
@@ -36,6 +43,54 @@ import org.springframework.web.bind.annotation.RestController;
 public class AuthController {
     private final AuthService authService;
     private final AccountSecurityService accountSecurityService;
+    private final RegistrationEmailVerificationService registrationEmailVerificationService;
+
+    @SkipAuth
+    @SecurityRequirements
+    @Operation(
+            operationId = "sendRegistrationEmailVerificationCode",
+            summary = "Enviar código de verificação de e-mail para cadastro",
+            description = "Envia um código OTP numérico de 6 dígitos para validar a posse do e-mail antes da conclusão do cadastro."
+    )
+    @ApiResponses(value = {
+            @ApiResponse(responseCode = "200", description = "Código enviado para o e-mail informado"),
+            @ApiResponse(responseCode = "400", description = "E-mail inválido ou já cadastrado", content = @Content(schema = @Schema(implementation = BaseResponse.class))),
+            @ApiResponse(responseCode = "429", description = "Cooldown ativo ou limite de solicitações excedido", content = @Content(schema = @Schema(implementation = BaseResponse.class)))
+    })
+    @PostMapping("/register/email-verification/send")
+    public ResponseEntity<BaseResponse<SendRegistrationEmailCodeResponse>> sendRegistrationEmailCode(
+            @RequestBody(required = false) SendRegistrationEmailCodeRequest request,
+            HttpServletRequest httpRequest) {
+        String contextIp = ServiceContext.getContext().getIpAddress();
+        String clientIp = (contextIp != null && !contextIp.isBlank())
+                ? contextIp
+                : (httpRequest != null ? httpRequest.getRemoteAddr() : null);
+        return BaseResponse.ok(registrationEmailVerificationService.sendCode(
+                request != null ? request.email() : null,
+                request != null ? request.firstName() : null,
+                clientIp
+        ));
+    }
+
+    @SkipAuth
+    @SecurityRequirements
+    @Operation(
+            operationId = "confirmRegistrationEmailVerificationCode",
+            summary = "Confirmar código de verificação de e-mail para cadastro",
+            description = "Valida o código OTP de 6 dígitos recebido no e-mail e emite um token de uso único para envio em `POST /auth/register`."
+    )
+    @ApiResponses(value = {
+            @ApiResponse(responseCode = "200", description = "E-mail confirmado com sucesso"),
+            @ApiResponse(responseCode = "400", description = "Código inválido, expirado ou excedido o número de tentativas", content = @Content(schema = @Schema(implementation = BaseResponse.class)))
+    })
+    @PostMapping("/register/email-verification/confirm")
+    public ResponseEntity<BaseResponse<ConfirmRegistrationEmailCodeResponse>> confirmRegistrationEmailCode(
+            @RequestBody(required = false) ConfirmRegistrationEmailCodeRequest request) {
+        return BaseResponse.ok(registrationEmailVerificationService.confirmCode(
+                request != null ? request.email() : null,
+                request != null ? request.code() : null
+        ));
+    }
 
     @SkipAuth
     @SecurityRequirements
@@ -46,10 +101,10 @@ public class AuthController {
     )
     @ApiResponses(value = {
             @ApiResponse(responseCode = "200", description = "Usuário cadastrado e autenticado com sucesso"),
-            @ApiResponse(responseCode = "400", description = "Dados de cadastro inválidos ou e-mail/documento/telefone já cadastrado", content = @Content(schema = @Schema(implementation = BaseResponse.class)))
+            @ApiResponse(responseCode = "400", description = "Dados de cadastro inválidos, e-mail não verificado ou e-mail/documento/telefone já cadastrado", content = @Content(schema = @Schema(implementation = BaseResponse.class)))
     })
     @PostMapping("/register")
-    public ResponseEntity<BaseResponse<AuthResponse>> login(@RequestBody RegisterUserRequest request) {
+    public ResponseEntity<BaseResponse<AuthResponse>> register(@RequestBody RegisterUserRequest request) {
         return BaseResponse.ok(authService.register(request));
     }
 

@@ -23,8 +23,10 @@ import org.imprime.ai.api.repo.db.UserRepository;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.stereotype.Service;
 
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 
 @Slf4j
@@ -43,7 +45,7 @@ public class UserService {
             return Optional.empty();
         }
 
-        return userRepository.findUserByEmail(email);
+        return userRepository.findUserByEmailIgnoreCase(email.trim());
     }
 
     public Optional<User> findUserById(Long userId) {
@@ -94,9 +96,15 @@ public class UserService {
 
     @Transactional
     public User registerUser(RegisterUserRequest request) throws Exception {
+        return registerUser(request, null);
+    }
+
+    @Transactional
+    public User registerUser(RegisterUserRequest request, @Nullable Instant emailVerifiedAt) throws Exception {
         request.validateOrThrow();
 
-        boolean existsByEmail = userRepository.existsUserByEmail(request.email());
+        String normalizedEmail = request.email().trim().toLowerCase(Locale.ROOT);
+        boolean existsByEmail = userRepository.existsUserByEmailIgnoreCase(normalizedEmail);
         if (existsByEmail) {
             throw new BadRequestException(MessageCd.USER_EMAIL_ALREADY_REGISTERED);
         }
@@ -117,7 +125,8 @@ public class UserService {
         user.setDocument(request.document());
         user.setFirstName(request.firstName());
         user.setLastName(request.lastName());
-        user.setEmail(request.email());
+        user.setEmail(normalizedEmail);
+        user.setEmailVerifiedAt(emailVerifiedAt);
 
         user.setPasswordHash(passwordEncoder.encode(request.password()));
         user.setPhoneCountry("55");
