@@ -1,8 +1,9 @@
 spring:
   datasource:
-    url: ${DB_URL}
-    username: ${DB_USERNAME}
-    password: ${DB_PASSWORD}
+    # DB_TARGET=local|remote escolhe DB_LOCAL_* ou DB_REMOTE_* (DB_URL/DB_USERNAME/DB_PASSWORD, se definidos, têm prioridade)
+    url: ${DB_URL:${DB_${DB_TARGET:local}_URL}}
+    username: ${DB_USERNAME:${DB_${DB_TARGET:local}_USERNAME}}
+    password: ${DB_PASSWORD:${DB_${DB_TARGET:local}_PASSWORD}}
     driver-class-name: org.postgresql.Driver
 
     hikari:
@@ -89,4 +90,4 @@ imprime:
     notification:
       public-base-url: ${APP_PUBLIC_BASE_URL:http://localhost:5173}
       mail:
-        provider: ${MAIL_PROVIDER:smtp}
+        provider: ${MAIL_PROVIDER:mailpit}

@@ -31,6 +31,9 @@ public class OrderFileAsset extends Auditable {
     @Column(name = "FILE_ASSET_ID", nullable = false)
     private Long fileAssetId;
 
+    @Column(name = "THUMBNAIL_KEY", length = 1000)
+    private String thumbnailKey;
+
     @Column(name = "PLATE_NUMBER", nullable = false)
     private Integer plateNumber = 1;
 

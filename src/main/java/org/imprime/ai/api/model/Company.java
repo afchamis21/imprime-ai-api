@@ -143,6 +143,26 @@ public class Company extends Auditable {
     @Column(name = "PIX_KEY", length = 140)
     private String pixKey;
 
+    /** Conta conectada Stripe (Connect Standard) usada nas Direct Charges do carrinho. */
+    @Column(name = "STRIPE_ACCOUNT_ID", length = 64)
+    private String stripeAccountId;
+
+    @Column(name = "STRIPE_CHARGES_ENABLED", nullable = false)
+    private Boolean stripeChargesEnabled = Boolean.FALSE;
+
+    @Column(name = "STRIPE_PAYOUTS_ENABLED", nullable = false)
+    private Boolean stripePayoutsEnabled = Boolean.FALSE;
+
+    @Column(name = "STRIPE_ACCOUNT_SYNCED_AT")
+    private java.time.Instant stripeAccountSyncedAt;
+
+    /** Pausa manual de vendas (ex.: aplicada pelo admin por atraso recorrente de postagem). */
+    @Column(name = "SALES_PAUSED_AT")
+    private java.time.Instant salesPausedAt;
+
+    @Column(name = "SALES_PAUSED_REASON", length = 300)
+    private String salesPausedReason;
+
     @Column(name = "KWH_RATE", precision = 10, scale = 4)
     private BigDecimal kwhRate;
 
@@ -183,4 +203,29 @@ public class Company extends Auditable {
 
     @Column(name = "REVIEWED_AT")
     private Instant reviewedAt;
+
+    @Column(name = "ASAAS_ACCOUNT_ID")
+    private String asaasAccountId;
+
+    @Column(name = "ASAAS_WALLET_ID")
+    private String asaasWalletId;
+
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    @Column(name = "ASAAS_API_KEY_ENCRYPTED")
+    private String asaasApiKeyEncrypted;
+
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    @Column(name = "ASAAS_PIX_KEY_ENCRYPTED")
+    private String asaasPixKeyEncrypted;
+
+    @Column(name = "ASAAS_ONBOARDING_STARTED")
+    private boolean asaasOnboardingStarted;
+
+
+    @Column(name = "ASAAS_REGISTERED_AT")
+    private Instant asaasRegisteredAt;
+
+    @Column(name = "MONTHLY_INCOME", precision = 14, scale = 2)
+    private BigDecimal monthlyIncome;
+
 }

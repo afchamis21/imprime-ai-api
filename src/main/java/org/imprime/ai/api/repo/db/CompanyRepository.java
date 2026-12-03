@@ -28,6 +28,8 @@ public interface CompanyRepository extends JpaRepository<Company, Long> {
 
     Optional<Company> findByOwnerId(Long id);
 
+    Optional<Company> findByStripeAccountId(String stripeAccountId);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     Optional<Company> findForUpdateById(Long id);
 

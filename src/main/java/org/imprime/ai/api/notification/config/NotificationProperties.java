@@ -19,6 +19,17 @@ public class NotificationProperties {
     private RabbitMq rabbitmq = new RabbitMq();
     private Chat chat = new Chat();
     private Security security = new Security();
+    private InApp inApp = new InApp();
+
+    /**
+     * Notificações in-app (sino da navbar). Independente do flag {@code enabled}, que controla apenas e-mails.
+     */
+    @Data
+    public static class InApp {
+        private boolean enabled = true;
+        /** Notificações lidas há mais tempo que isso são arquivadas pelo job de limpeza. */
+        private Duration readRetention = Duration.ofDays(90);
+    }
 
     @Data
     public static class Mail {

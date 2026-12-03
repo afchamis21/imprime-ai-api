@@ -36,6 +36,8 @@ public record SaleFileResponse(
         @Schema(description = "Prazo de entrega em UTC (ISO-8601)")
         Instant dueAt,
         @Schema(description = "Quantidade total de arquivos do pedido", example = "3")
-        int orderFilesCount
+        int orderFilesCount,
+        @Schema(description = "URL temporária da miniatura do modelo (null quando não há imagem)")
+        String thumbnailUrl
 ) {
 }

@@ -65,6 +65,32 @@ logging:
 
 imprime:
   ai:
+    asaas:
+      enabled: ${ASAAS_ENABLED:false}
+      base-url: ${ASAAS_BASE_URL:https://api-sandbox.asaas.com/v3}
+      api-key: ${ASAAS_API_KEY:}
+      webhook-token: ${ASAAS_WEBHOOK_TOKEN:}
+      webhook-url: ${ASAAS_WEBHOOK_URL:}
+      webhook-email: ${ASAAS_WEBHOOK_EMAIL:}
+      encryption-key: ${ASAAS_ENCRYPTION_KEY:}
+      escrow-days: ${ASAAS_ESCROW_DAYS:30}
+      pix-fixed-cents: ${ASAAS_PIX_FIXED_CENTS:199}
+      return-base-url: ${ASAAS_RETURN_BASE_URL:https://imprimeai.shop}
+    checkout:
+      commission-rate: ${CHECKOUT_COMMISSION_RATE:${imprime.ai.finance.platform-fee-rate:0.10}}
+      verified-min-delivered-orders: ${CHECKOUT_VERIFIED_MIN_DELIVERED_ORDERS:3}
+      beginner-pix-max-cents: ${CHECKOUT_BEGINNER_PIX_MAX_CENTS:8000}
+      beginner-max-open-orders: ${CHECKOUT_BEGINNER_MAX_OPEN_ORDERS:3}
+      session-ttl-minutes: ${CHECKOUT_SESSION_TTL_MINUTES:30}
+      auto-pause-on-critical-sla: ${CHECKOUT_AUTO_PAUSE_ON_CRITICAL_SLA:true}
+    external-catalog:
+      thingiverse-app-token: ${THINGIVERSE_APP_TOKEN:}
+      my-mini-factory-api-key: ${MYMINIFACTORY_API_KEY:}
+      max-import-file-bytes: ${ACERVO_MAX_IMPORT_FILE_BYTES:157286400}
+      sketchfab-api-token: ${SKETCHFAB_API_TOKEN:}
+      github-token: ${ACERVO_GITHUB_TOKEN:}
+      cache-ttl-minutes: ${ACERVO_CACHE_TTL_MINUTES:30}
+      sync-batch-size: ${ACERVO_SYNC_BATCH_SIZE:60}
     api:
       default-language: en_us
       crypto:
@@ -147,6 +173,9 @@ stripe:
   publishable-key: ${STRIPE_PUBLISHABLE_KEY:}
   secret-key: ${STRIPE_SECRET_KEY:}
   webhook-secret: ${STRIPE_WEBHOOK_SECRET:}
+  connect-webhook-secret: ${STRIPE_CONNECT_WEBHOOK_SECRET:}
+  connect-return-url: ${STRIPE_CONNECT_RETURN_URL:https://imprimeai.shop/dashboard?tab=finances&stripe=return}
+  connect-refresh-url: ${STRIPE_CONNECT_REFRESH_URL:https://imprimeai.shop/dashboard?tab=finances&stripe=refresh}
   allow-simulated-order-checkout: ${STRIPE_ALLOW_SIMULATED_ORDER_CHECKOUT:false}
   currency: ${STRIPE_CURRENCY:brl}
   success-url: ${STRIPE_SUCCESS_URL:https://imprimeai.shop/cart?payment=success&session_id={CHECKOUT_SESSION_ID}}

@@ -65,6 +65,9 @@ public enum MessageCd implements CodeAttribute {
     USER_DOCUMENT_ALREADY_REGISTERED("USR_022"),
     USER_PHONE_ALREADY_REGISTERED("USR_023"),
     USER_NOT_FOUND("USR_024"),
+    USER_ALREADY_MAKER("USR_025"),
+    MISSING_USER_BIRTH_DATE("USR_026"),
+    INVALID_USER_BIRTH_DATE("USR_027"),
     //endregion
 
     //region Document
@@ -116,6 +119,8 @@ public enum MessageCd implements CodeAttribute {
     COMPANY_NAME_ALREADY_REGISTERED("COM_008"),
     COMPANY_DOCUMENT_ALREADY_REGISTERED("COM_009"),
     COMPANY_NOT_FOUND("COM_010"),
+    MISSING_COMPANY_MONTHLY_INCOME("COM_011"),
+    INVALID_COMPANY_MONTHLY_INCOME("COM_012"),
 
     //endregion
 
@@ -208,7 +213,23 @@ public enum MessageCd implements CodeAttribute {
     SLICE_VALIDATION_PENDING("SLC_003"),
     SLICE_CONFIRMATION_REQUIRED("SLC_004"),
     MAKER_NOT_ELIGIBLE_FOR_QUOTE("SLC_005"),
-    SLICER_UNAVAILABLE("SLC_006");
+    SLICER_UNAVAILABLE("SLC_006"),
+    //endregion
+
+    //region In-app Notifications
+    NOTIFICATION_NOT_FOUND("NTF_001"),
+    //endregion
+
+    //region Cart Checkout (Stripe Connect)
+    CHECKOUT_SINGLE_SELLER_REQUIRED("PAY_001"),
+    SELLER_PAYMENTS_DISABLED("PAY_002"),
+    SELLER_SALES_PAUSED("PAY_003"),
+    SELLER_OPEN_ORDER_LIMIT_REACHED("PAY_004"),
+    PIX_NOT_ELIGIBLE("PAY_005"),
+    INVALID_PAYMENT_METHOD("PAY_006"),
+    SHIPPING_QUOTE_INVALID("PAY_007"),
+    CHECKOUT_OWN_STORE("PAY_008"),
+    CHECKOUT_ITEM_UNAVAILABLE("PAY_009");
     //endregion
     private final String code;
 

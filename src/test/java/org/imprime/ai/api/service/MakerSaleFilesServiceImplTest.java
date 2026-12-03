@@ -7,6 +7,7 @@ import org.imprime.ai.api.model.FileAsset;
 import org.imprime.ai.api.model.Order;
 import org.imprime.ai.api.model.enums.OrderStatusCd;
 import org.imprime.ai.api.model.enums.StatusCd;
+import org.imprime.ai.api.model.oci.ObjectStorageKey;
 import org.imprime.ai.api.repo.db.OrderRepository;
 import org.imprime.ai.api.service.impl.MakerSaleFilesServiceImpl;
 import org.junit.jupiter.api.BeforeEach;
@@ -38,6 +39,8 @@ class MakerSaleFilesServiceImplTest {
     private OrderRepository orderRepository;
     @Mock
     private MakerOrderSupport makerOrderSupport;
+    @Mock
+    private ObjectStorageService objectStorageService;
 
     @InjectMocks
     private MakerSaleFilesServiceImpl service;
@@ -145,6 +148,28 @@ class MakerSaleFilesServiceImplTest {
         assertEquals(1, service.listSaleFiles("PED-002", null, PageRequest.of(0, 10)).totalElements());
         assertEquals(1, service.listSaleFiles("bruno", null, PageRequest.of(0, 10)).totalElements());
         assertEquals(0, service.listSaleFiles("inexistente", null, PageRequest.of(0, 10)).totalElements());
+    }
+
+    @Test
+    void listSaleFilesReturnsPlateThumbnailOrModelCover() {
+        stubOrders();
+        when(makerOrderSupport.latestStatuses(any())).thenReturn(Map.of(
+                1L, OrderStatusCd.IN_PRODUCTION, 2L, OrderStatusCd.COMPLETED));
+        when(makerOrderSupport.resolveFiles(any())).thenReturn(Map.of(
+                1L, List.of(new MakerOrderSupport.ResolvedOrderFile(1L, asset("fa-print", "peca.3mf"),
+                        1, "Mesa 1", "PLA", null, "ORDER_PLATE", "thumbs/peca.png", null)),
+                2L, List.of(new MakerOrderSupport.ResolvedOrderFile(2L, asset("fa-model", "vaso.stl"),
+                        1, "Vaso", "PLA", null, "MODEL_3D", null, "https://cdn.example/vaso.png"))
+        ));
+        when(makerOrderSupport.buyerNames(any())).thenReturn(Map.of());
+        when(makerOrderSupport.dueDates(any(), eq(company))).thenReturn(Map.of());
+        when(objectStorageService.createPresignedDownloadUrl(any(ObjectStorageKey.class), any()))
+                .thenReturn(new ObjectStorageService.PresignedDownloadUrl("https://storage.example/thumbs/peca.png?sig=1", null));
+
+        List<SaleFileResponse> content = service.listSaleFiles(null, null, PageRequest.of(0, 10)).content();
+
+        assertEquals("https://storage.example/thumbs/peca.png?sig=1", content.get(0).thumbnailUrl());
+        assertEquals("https://cdn.example/vaso.png", content.get(1).thumbnailUrl());
     }
 
     private void stubOrders() {

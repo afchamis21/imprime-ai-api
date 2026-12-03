@@ -478,6 +478,24 @@ public class PaymentService {
                 && hasText(snapshot.state());
     }
 
+    /**
+     * Resolve um item do carrinho exclusivamente a partir do catálogo (preço do banco). Diferente da resolução
+     * legada, nunca aceita preço/vendedor enviados pelo cliente: item não encontrado → {@code 400}.
+     */
+    public ResolvedCartItem resolveCatalogItemStrict(CheckoutItemRequest item) {
+        if (item == null) {
+            throw new BadRequestException(MessageCd.VALIDATION_ERROR);
+        }
+        ResolvedCartItem resolved = resolveCartItem(item);
+        if ((resolved.product() == null && resolved.model() == null) || resolved.vendorCompanyId() == null) {
+            throw new BadRequestException(MessageCd.CHECKOUT_ITEM_UNAVAILABLE);
+        }
+        if (resolved.quantity() <= 0 || resolved.quantity() > 999) {
+            throw new BadRequestException(MessageCd.VALIDATION_ERROR);
+        }
+        return resolved;
+    }
+
     private ResolvedCartItem resolveCartItem(CheckoutItemRequest item) {
         int quantity = item.quantity() != null && item.quantity() > 0 ? item.quantity() : 1;
         String rawType = trimToNull(item.itemType());
@@ -853,7 +871,7 @@ public class PaymentService {
         return value.length() > maxLen ? value.substring(0, maxLen) : value;
     }
 
-    private record ResolvedCartItem(
+    public record ResolvedCartItem(
             Long vendorCompanyId,
             Product product,
             Model3D model,

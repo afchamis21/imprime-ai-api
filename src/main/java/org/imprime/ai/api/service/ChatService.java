@@ -22,6 +22,7 @@ import org.imprime.ai.api.model.exception.ConflictException;
 import org.imprime.ai.api.model.exception.ForbiddenException;
 import org.imprime.ai.api.model.exception.NotFoundException;
 import org.imprime.ai.api.notification.event.ChatMessageRecordedEvent;
+import org.imprime.ai.api.notification.event.ChatOfferDeclinedNotificationEvent;
 import org.imprime.ai.api.notification.event.QuoteAcceptedNotificationEvent;
 import org.imprime.ai.api.repo.db.AddressRepository;
 import org.imprime.ai.api.repo.db.ChatMessageRepository;
@@ -32,6 +33,7 @@ import org.imprime.ai.api.websocket.chat.ChatEventToPublish;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -55,6 +57,7 @@ public class ChatService {
     private final ApplicationEventPublisher eventPublisher;
     private final UserService userService;
     private final MakerOrderComplianceService makerCompliance;
+    private final ModelThumbnailService modelThumbnailService;
 
     @Autowired(required = false)
     private OrderShippingQuoteRepository shippingQuoteRepository;
@@ -66,7 +69,7 @@ public class ChatService {
     public void start(StartChatRequest request) {
         User caller = ServiceContext.getUserOrThrow();
 
-        Optional<Order> optionalOrder = orderService.findByGuid(request.orderGuid());
+        Optional<Order> optionalOrder = orderService.findByGuidForUpdate(request.orderGuid());
         Order order = optionalOrder.orElseThrow(() -> new BadRequestException(MessageCd.ORDER_NOT_FOUND));
 
         if (!order.getBuyerId().equals(caller.getId())) {
@@ -86,20 +89,30 @@ public class ChatService {
         Company company = optionalCompany.orElseThrow(() -> new BadRequestException(MessageCd.COMPANY_NOT_FOUND));
 
         final String targetOrderGuid = order.getGuid();
-        Chat chat = chatRepository
+        Optional<Chat> existingChat = chatRepository
                 .findFirstByOrderGuidAndCompanyGuidAndStatusOrderByCreateDtDesc(
                         targetOrderGuid, company.getGuid(), StatusCd.ACTIVE
-                )
-                .orElseGet(() -> {
-                    Chat created = new Chat();
-                    created.setOrderGuid(targetOrderGuid);
-                    created.setClientGuid(caller.getGuid());
-                    created.setCompanyGuid(company.getGuid());
-                    created.setLastMessageAt(Instant.now());
-                    return chatRepository.saveAndFlush(created);
-                });
+                );
+        Chat chat = existingChat.orElseGet(() -> {
+            Chat created = new Chat();
+            created.setOrderGuid(targetOrderGuid);
+            created.setClientGuid(caller.getGuid());
+            created.setCompanyGuid(company.getGuid());
+            created.setLastMessageAt(Instant.now());
+            return chatRepository.saveAndFlush(created);
+        });
 
-        sendMessage(chat, request.message(), getChatMembers(chat));
+        Long thumbnailFileId = existingChat.isEmpty() && request.message().type() == MessageType.MESSAGE
+                && !Boolean.FALSE.equals(request.includeModelThumbnail())
+                ? orderService.findFirstThumbnailFileId(order.getId()).orElse(null)
+                : null;
+        List<String> recipients = getChatMembers(chat);
+        if (thumbnailFileId == null || StringUtils.hasText(request.message().content())) {
+            sendMessageAndReturn(chat, request.message(), recipients);
+        }
+        if (thumbnailFileId != null) {
+            sendMessageAndReturn(chat, new SendMessageRequest("", MessageType.MESSAGE), recipients, thumbnailFileId);
+        }
     }
 
     @Transactional
@@ -150,6 +163,11 @@ public class ChatService {
 
     @Transactional
     public MessageDTO sendMessageAndReturn(Chat chat, SendMessageRequest request, @Nullable List<String> recipients) {
+        return sendMessageAndReturn(chat, request, recipients, null);
+    }
+
+    private MessageDTO sendMessageAndReturn(Chat chat, SendMessageRequest request,
+                                           @Nullable List<String> recipients, @Nullable Long thumbnailFileId) {
         User caller = ServiceContext.getUserOrThrow();
 
         String normalizedContent = request.content();
@@ -230,6 +248,7 @@ public class ChatService {
         message.setChatId(chat.getChatId());
         message.setSenderId(caller.getGuid());
         message.setContent(normalizedContent);
+        message.setThumbnailOrderFileId(thumbnailFileId);
         message.setType(request.type());
         message.setProductionDays(productionDays);
         message.setPackageWeight(packageWeight);
@@ -251,7 +270,9 @@ public class ChatService {
                 chat.getChatId(),
                 caller.getGuid(),
                 request.type(),
-                recipients
+                recipients,
+                message.getGuid(),
+                message.getContent()
         ));
 
         MessageDTO dto = MessageDTO.from(message, caller);
@@ -558,11 +579,52 @@ public class ChatService {
 
         SendMessageRequest messageRequest = new SendMessageRequest(text, MessageType.SYSTEM);
 
-        sendMessage(chat, messageRequest, getChatMembers(chat));
+        List<String> members = getChatMembers(chat);
+        sendMessage(chat, messageRequest, members);
+
+        eventPublisher.publishEvent(new ChatOfferDeclinedNotificationEvent(
+                chat.getChatId(),
+                chat.getOrderGuid(),
+                caller.getGuid(),
+                new BigDecimal(quoteMessage.content().trim()),
+                reason != null && !reason.isBlank() ? reason.trim() : null,
+                members
+        ));
     }
 
     public @NonNull Chat findAuthorizedChat(UUID chatId) {
         return findChat(chatId);
+    }
+
+    public Optional<byte[]> findDraftModelThumbnail(String orderGuid) {
+        User caller = ServiceContext.getUserOrThrow();
+        Order order = orderService.findByGuid(orderGuid)
+                .orElseThrow(() -> new NotFoundException(MessageCd.ORDER_NOT_FOUND));
+        if (!Objects.equals(order.getBuyerId(), caller.getId())) {
+            throw new ForbiddenException();
+        }
+        return orderService.findFirstThumbnailFileId(order.getId())
+                .flatMap(id -> orderService.findThumbnailKey(order.getId(), id))
+                .map(modelThumbnailService::download);
+    }
+
+    public byte[] downloadMessageModelThumbnail(UUID chatId, String messageGuid) {
+        Chat chat = findChat(chatId);
+        Long orderFileId = chatMessageRepository.findByGuidAndChatId(messageGuid, chatId)
+                .map(ChatMessage::getThumbnailOrderFileId)
+                .orElseThrow(() -> new NotFoundException(MessageCd.ARCHIVE_FILE_NOT_FOUND));
+        Order order = orderService.findByGuid(chat.getOrderGuid())
+                .orElseThrow(() -> new NotFoundException(MessageCd.ORDER_NOT_FOUND));
+        User caller = ServiceContext.getUserOrThrow();
+        if (!Objects.equals(order.getBuyerId(), caller.getId())) {
+            Company company = companyService.findByCompanyGuid(chat.getCompanyGuid())
+                    .filter(maker -> StatusCd.ACTIVE.equals(maker.getStatus()))
+                    .orElseThrow(ForbiddenException::new);
+            makerCompliance.requireNoRefusal(order.getId(), company.getId());
+        }
+        String key = orderService.findThumbnailKey(order.getId(), orderFileId)
+                .orElseThrow(() -> new NotFoundException(MessageCd.ARCHIVE_FILE_NOT_FOUND));
+        return modelThumbnailService.download(key);
     }
 
     private @NonNull Chat findChat(UUID chatId) {

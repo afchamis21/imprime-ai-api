@@ -112,6 +112,38 @@ public class Order extends Auditable {
     @Column(name = "PAYMENT_CONFIRMED_AT")
     private java.time.Instant paymentConfirmedAt;
 
+    // ── Snapshot financeiro do checkout do carrinho (Stripe Connect — Direct Charges), em centavos ──
+    /** {@code pix} ou {@code card}; preenchido apenas por pedidos criados pelo checkout do carrinho. */
+    @Column(name = "PAYMENT_METHOD", length = 10)
+    private String paymentMethod;
+
+    @Column(name = "PRODUCTS_CENTS")
+    private Long productsCents;
+
+    @Column(name = "SHIPPING_CENTS")
+    private Long shippingCents;
+
+    @Column(name = "PROCESSING_FEE_CENTS")
+    private Long processingFeeCents;
+
+    @Column(name = "PLATFORM_FEE_CENTS")
+    private Long platformFeeCents;
+
+    @Column(name = "APPLICATION_FEE_CENTS")
+    private Long applicationFeeCents;
+
+    @Column(name = "SELLER_TIER", length = 20)
+    private String sellerTier;
+
+    @Column(name = "STRIPE_ACCOUNT_ID", length = 64)
+    private String stripeAccountId;
+
+    @Column(name = "CHECKOUT_FINGERPRINT", length = 64)
+    private String checkoutFingerprint;
+
+    @Column(name = "CHECKOUT_EXPIRES_AT")
+    private java.time.Instant checkoutExpiresAt;
+
     @jakarta.persistence.Enumerated(jakarta.persistence.EnumType.STRING)
     @Column(name = "PRICING_SOURCE", nullable = false, length = 30)
     private OrderPricingSource pricingSource = OrderPricingSource.CHAT_OFFER;
@@ -148,4 +180,36 @@ public class Order extends Auditable {
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "SLICING_VALIDATION_SUMMARY", columnDefinition = "jsonb")
     private String slicingValidationSummaryJson;
+
+    @Column(name = "PAYMENT_PROVIDER")
+    private String paymentProvider;
+
+    @Column(name = "PAYMENT_REFERENCE")
+    private String paymentReference;
+
+    @Column(name = "EXTERNAL_PAYMENT_ID")
+    private String externalPaymentId;
+
+    @Column(name = "SELLER_NET_AMOUNT_CENTS")
+    private Long sellerNetAmountCents;
+
+    @Column(name = "PAYOUT_STATUS")
+    private String payoutStatus;
+
+    @Column(name = "PAYOUT_RELEASE_AT")
+    private java.time.Instant payoutReleaseAt;
+
+    @Column(name = "EXTERNAL_PAYOUT_ID")
+    private String externalPayoutId;
+
+    @Column(name = "PAYMENT_SETTLED")
+    private boolean paymentSettled;
+
+    @Column(name = "PAYMENT_BLOCKED")
+    private boolean paymentBlocked;
+
+
+    @Column(name = "PAYMENT_CREATE_STARTED")
+    private boolean paymentCreateStarted;
+
 }

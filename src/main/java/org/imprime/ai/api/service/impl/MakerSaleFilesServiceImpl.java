@@ -1,6 +1,12 @@
 package org.imprime.ai.api.service.impl;
 
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.imprime.ai.api.model.FileAsset;
+import org.imprime.ai.api.model.oci.ObjectStorageKey;
+import org.imprime.ai.api.service.ObjectStorageService;
+import java.time.Duration;
+import java.util.stream.IntStream;
 import org.imprime.ai.api.http.response.PageResponse;
 import org.imprime.ai.api.http.response.maker.SaleFileResponse;
 import org.imprime.ai.api.model.Company;
@@ -23,9 +29,12 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class MakerSaleFilesServiceImpl implements MakerSaleFilesService {
+    private static final Duration THUMBNAIL_URL_TTL = Duration.ofHours(1);
+
     public static final Set<OrderStatusCd> CLOSED_SALE_STATUSES = EnumSet.of(
             OrderStatusCd.CONFIRMED,
             OrderStatusCd.IN_PRODUCTION,
@@ -36,6 +45,7 @@ public class MakerSaleFilesServiceImpl implements MakerSaleFilesService {
     private final MakerCompanyResolver makerCompanyResolver;
     private final OrderRepository orderRepository;
     private final MakerOrderSupport makerOrderSupport;
+    private final ObjectStorageService objectStorageService;
 
     @Override
     public PageResponse<SaleFileResponse> listSaleFiles(String query, OrderStatusCd orderStatus, Pageable pageable) {
@@ -61,6 +71,7 @@ public class MakerSaleFilesServiceImpl implements MakerSaleFilesService {
         String normalizedQuery = query != null && !query.isBlank() ? query.trim().toLowerCase(Locale.ROOT) : null;
 
         List<SaleFileResponse> result = new ArrayList<>();
+        List<MakerOrderSupport.ResolvedOrderFile> sources = new ArrayList<>();
         for (Order order : closed) {
             List<MakerOrderSupport.ResolvedOrderFile> files = filesByOrder.getOrDefault(order.getId(), List.of());
             for (MakerOrderSupport.ResolvedOrderFile file : files) {
@@ -80,14 +91,36 @@ public class MakerSaleFilesServiceImpl implements MakerSaleFilesService {
                         buyerNames.get(order.getId()),
                         order.getCreateDt(),
                         dueDates.get(order.getId()),
-                        files.size()
+                        files.size(),
+                        null
                 );
                 if (normalizedQuery == null || matches(response, normalizedQuery)) {
                     result.add(response);
+                    sources.add(file);
                 }
             }
         }
-        return PageUtils.paginate(result, pageable);
+        // Assina URLs de miniatura só para os itens da página retornada.
+        return PageUtils.paginate(IntStream.range(0, result.size()).boxed().toList(), pageable)
+                .map(i -> withThumbnail(result.get(i), sources.get(i)));
+    }
+
+    private SaleFileResponse withThumbnail(SaleFileResponse r, MakerOrderSupport.ResolvedOrderFile file) {
+        String url = file.imageUrl();
+        if (file.thumbnailKey() != null && !file.thumbnailKey().isBlank()) {
+            try {
+                url = objectStorageService.createPresignedDownloadUrl(
+                        ObjectStorageKey.of(file.thumbnailKey(), FileAsset.AssetType.IMAGE), THUMBNAIL_URL_TTL).url();
+            } catch (RuntimeException e) {
+                log.warn("Não foi possível gerar a miniatura do arquivo [{}] do pedido [{}]", r.fileGuid(), r.orderGuid());
+            }
+        }
+        if (url == null) {
+            return r;
+        }
+        return new SaleFileResponse(r.fileGuid(), r.fileName(), r.displayName(), r.plateNumber(), r.format(),
+                r.material(), r.colorHex(), r.sourceType(), r.orderGuid(), r.orderCode(), r.orderStatus(),
+                r.customerName(), r.saleDate(), r.dueAt(), r.orderFilesCount(), url);
     }
 
     private static boolean matches(SaleFileResponse r, String q) {

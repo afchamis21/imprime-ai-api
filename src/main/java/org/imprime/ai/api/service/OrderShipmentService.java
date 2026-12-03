@@ -50,9 +50,23 @@ public class OrderShipmentService {
     private final ObjectMapper objectMapper;
 
     @Transactional
+    public void confirmWebhookDelivery(String externalOrderId, JsonNode data) {
+        shipmentRepository.findByExternalOrderId(externalOrderId).ifPresent(shipment -> {
+            if (!StatusCd.ACTIVE.equals(shipment.getStatus())) return;
+            Order order = orderRepository.findLockedById(shipment.getOrderId()).orElseThrow();
+            if (shipment.getShipmentStatus() == OrderShipmentStatus.DELIVERED) return;
+            applyTrackingAndDeliveryStatus(order, shipment, data, findText(data, "tracking"), "delivered",
+                    findText(data, "tracking_url"));
+        });
+    }
+
+    @Transactional
     public OrderShipmentResponse generate(String orderGuid) {
         Order order = loadOrder(orderGuid);
         requireMaker(order);
+        if (order.getPaymentProvider() != null && order.getPaymentConfirmedAt() == null) {
+            throw new ConflictException(MessageCd.INVALID_ORDER_STATUS_TRANSITION);
+        }
         if (!OrderStatusCd.READY_TO_SHIP.equals(orderStatusService.findLatest(order).getStatusCd())) {
             throw new ConflictException(MessageCd.INVALID_ORDER_STATUS_TRANSITION);
         }

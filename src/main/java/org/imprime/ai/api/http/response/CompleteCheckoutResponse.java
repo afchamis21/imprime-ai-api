@@ -17,6 +17,12 @@ public record CompleteCheckoutResponse(
         @Schema(description = "Moeda utilizada", example = "brl")
         String currency,
         @Schema(description = "Indica se esta sessão já havia sido processada anteriormente")
-        boolean alreadyProcessed
+        boolean alreadyProcessed,
+        @Schema(description = "`PAID` quando confirmado; `PENDING` enquanto o Pix aguarda compensação; `CANCELLED` se expirou/falhou", example = "PAID")
+        String paymentStatus
 ) {
+    public CompleteCheckoutResponse(String sessionId, List<OrderSummaryResponse> orders, BigDecimal totalAmount,
+                                    String currency, boolean alreadyProcessed) {
+        this(sessionId, orders, totalAmount, currency, alreadyProcessed, "PAID");
+    }
 }

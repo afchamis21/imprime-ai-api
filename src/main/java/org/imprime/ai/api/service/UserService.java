@@ -122,6 +122,7 @@ public class UserService {
         user.setPasswordHash(passwordEncoder.encode(request.password()));
         user.setPhoneCountry("55");
         user.setPhoneNumber(request.phoneNumber());
+        user.setBirthDate(request.birthDate());
 
         if (request.avatarUrl() != null && !request.avatarUrl().isBlank()) {
             String trimmedAvatarUrl = request.avatarUrl().trim();

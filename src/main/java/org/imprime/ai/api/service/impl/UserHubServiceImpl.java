@@ -3,14 +3,19 @@ package org.imprime.ai.api.service.impl;
 import jakarta.transaction.Transactional;
 import lombok.RequiredArgsConstructor;
 import org.imprime.ai.api.http.ServiceContext;
+import org.imprime.ai.api.http.request.address.RegisterAddressRequest;
 import org.imprime.ai.api.http.request.common.CreateReviewRequest;
+import org.imprime.ai.api.http.request.company.RegisterCompanyRequest;
+import org.imprime.ai.api.http.request.user.BecomeMakerRequest;
 import org.imprime.ai.api.http.request.user.UpdateUserAvatarRequest;
 import org.imprime.ai.api.http.request.user.UpdateUserProfileRequest;
+import org.imprime.ai.api.http.response.AuthResponse;
 import org.imprime.ai.api.http.response.PageResponse;
 import org.imprime.ai.api.http.response.common.OrderSummaryResponse;
 import org.imprime.ai.api.http.response.user.ModelDownloadResponse;
 import org.imprime.ai.api.http.response.user.PurchasedModelResponse;
 import org.imprime.ai.api.http.response.user.UserReviewResponse;
+import org.imprime.ai.api.model.Address;
 import org.imprime.ai.api.model.Company;
 import org.imprime.ai.api.model.FileAsset;
 import org.imprime.ai.api.model.Model3D;
@@ -20,16 +25,20 @@ import org.imprime.ai.api.model.PurchasedModel;
 import org.imprime.ai.api.model.Review;
 import org.imprime.ai.api.model.User;
 import org.imprime.ai.api.model.dto.FullUserDTO;
+import org.imprime.ai.api.model.enums.DocumentType;
 import org.imprime.ai.api.model.enums.FileFormat3D;
 import org.imprime.ai.api.model.enums.MessageCd;
 import org.imprime.ai.api.model.enums.OrderStatusCd;
 import org.imprime.ai.api.model.enums.ReviewTargetType;
 import org.imprime.ai.api.model.enums.StatusCd;
+import org.imprime.ai.api.model.enums.UserRole;
 import org.imprime.ai.api.model.exception.BadRequestException;
+import org.imprime.ai.api.model.exception.ConflictException;
 import org.imprime.ai.api.model.exception.ForbiddenException;
 import org.imprime.ai.api.model.exception.NotFoundException;
 import org.imprime.ai.api.model.exception.UnauthorizedException;
 import org.imprime.ai.api.notification.security.AccountSecurityService;
+import org.imprime.ai.api.repo.cache.MakerPresenceCache;
 import org.imprime.ai.api.repo.cache.UserInMemoryCache;
 import org.imprime.ai.api.repo.db.CompanyRepository;
 import org.imprime.ai.api.repo.db.FileAssetRepository;
@@ -39,6 +48,9 @@ import org.imprime.ai.api.repo.db.ProductRepository;
 import org.imprime.ai.api.repo.db.PurchasedModelRepository;
 import org.imprime.ai.api.repo.db.ReviewRepository;
 import org.imprime.ai.api.repo.db.UserRepository;
+import org.imprime.ai.api.service.AddressService;
+import org.imprime.ai.api.service.AuthService;
+import org.imprime.ai.api.service.CompanyService;
 import org.imprime.ai.api.service.ObjectStorageService;
 import org.imprime.ai.api.service.OrderViewAssembler;
 import org.imprime.ai.api.service.UserHubService;
@@ -87,6 +99,10 @@ public class UserHubServiceImpl implements UserHubService {
     private final FileAssetRepository fileAssetRepository;
     private final ReviewRepository reviewRepository;
     private final ObjectStorageService objectStorageService;
+    private final CompanyService companyService;
+    private final AddressService addressService;
+    private final AuthService authService;
+    private final MakerPresenceCache makerPresenceCache;
     @Autowired(required = false)
     private AccountSecurityService accountSecurityService;
 
@@ -146,6 +162,145 @@ public class UserHubServiceImpl implements UserHubService {
             return null;
         }
         return avatarUrl.trim();
+    }
+
+    @Override
+    @Transactional
+    public AuthResponse becomeMaker(BecomeMakerRequest request) {
+        if (request == null) {
+            throw new BadRequestException(MessageCd.MISSING_USER_COMPANY);
+        }
+
+        User caller = ServiceContext.getUserOrThrow();
+        User user = userRepository.findById(caller.getId()).orElseThrow(UnauthorizedException::new);
+
+        if (user.getCompanyId() != null || companyRepository.findByOwnerId(user.getId()).isPresent()) {
+            throw new ConflictException(MessageCd.USER_ALREADY_MAKER);
+        }
+
+        ResolvedDocument resolvedDocument = resolveCompanyDocument(request, user);
+        RegisterAddressRequest companyAddress = resolveCompanyAddress(request, user);
+        String trimmedName = request.name() != null ? request.name().trim() : null;
+
+        RegisterCompanyRequest companyRequest = new RegisterCompanyRequest(
+                trimmedName,
+                resolvedDocument.type(),
+                resolvedDocument.value(),
+                companyAddress,
+                request.printers(),
+                request.primaryPrinterCatalogGuid(),
+                request.acceptingCustomQuotes(),
+                request.supportsMulticolor(),
+                request.maxMulticolorSlots(),
+                request.materials(),
+                request.offersPostProcessing(),
+                request.offersPainting(),
+                request.offersCadModeling(),
+                request.supportsExpressOrders(),
+                request.minLayerHeightMm(),
+                request.technicalNotes(),
+                request.monthlyIncome()
+        );
+
+        MessageCd invalidReason = companyRequest.getInvalidReason();
+        if (invalidReason != null) {
+            throw new BadRequestException(invalidReason);
+        }
+
+        Company company = companyService.registerCompany(companyRequest, user);
+        user.setCompanyId(company.getId());
+        if (!user.isAdmin()) {
+            user.setRole(UserRole.MAKER);
+        }
+
+        User saved = userRepository.save(user);
+        userInMemoryCache.put(saved);
+        ServiceContext.getContext().setUser(saved);
+        makerPresenceCache.markUserActivity(saved);
+
+        return authService.issueTokensForUser(saved);
+    }
+
+    private ResolvedDocument resolveCompanyDocument(BecomeMakerRequest request, User user) {
+        String rawDoc = request.document();
+        if (rawDoc == null || rawDoc.isBlank()) {
+            boolean canReuseCpf = request.documentType() == null || request.documentType() == DocumentType.CPF;
+            if (canReuseCpf && user.getDocumentType() == DocumentType.CPF
+                    && user.getDocument() != null && !user.getDocument().isBlank()) {
+                return new ResolvedDocument(DocumentType.CPF, user.getDocument().trim());
+            }
+            throw new BadRequestException(MessageCd.MISSING_COMPANY_DOCUMENT);
+        }
+        if (request.documentType() == null) {
+            throw new BadRequestException(MessageCd.MISSING_COMPANY_DOCUMENT_TYPE);
+        }
+        return new ResolvedDocument(request.documentType(), rawDoc.trim());
+    }
+
+    private RegisterAddressRequest resolveCompanyAddress(BecomeMakerRequest request, User user) {
+        if (request.address() != null && !Boolean.TRUE.equals(request.useUserAddress())) {
+            return request.address();
+        }
+
+        List<Address> userAddresses = addressService.findAllForUser(user);
+        Address source = findSourceUserAddress(userAddresses, user, request.sourceAddressGuid());
+
+        Double lat = source.getLatitude() != null ? source.getLatitude() : request.sourceAddressLatitude();
+        Double lon = source.getLongitude() != null ? source.getLongitude() : request.sourceAddressLongitude();
+
+        boolean missingCoordsOnSource = source.getLatitude() == null || source.getLongitude() == null;
+        boolean hasResolvedCoords = lat != null && lon != null && !Double.isNaN(lat) && !Double.isNaN(lon);
+        if (missingCoordsOnSource && hasResolvedCoords) {
+            if (source.getLatitude() == null) {
+                source.setLatitude(lat);
+            }
+            if (source.getLongitude() == null) {
+                source.setLongitude(lon);
+            }
+            addressService.persist(source);
+        }
+
+        String state = source.getState() != null ? source.getState().trim().toUpperCase(Locale.ROOT) : null;
+        String country = source.getCountry() != null && !source.getCountry().isBlank()
+                ? source.getCountry().trim()
+                : "Brasil";
+        String neighborhood = source.getNeighborhood() != null && !source.getNeighborhood().isBlank()
+                ? source.getNeighborhood().trim()
+                : null;
+
+        return new RegisterAddressRequest(
+                source.getZipCode(),
+                neighborhood,
+                source.getCity(),
+                state,
+                country,
+                source.getAddressLine1(),
+                source.getAddressLine2(),
+                lat,
+                lon
+        );
+    }
+
+    private Address findSourceUserAddress(List<Address> userAddresses, User user, String sourceAddressGuid) {
+        if (sourceAddressGuid != null && !sourceAddressGuid.isBlank()) {
+            String targetGuid = sourceAddressGuid.trim();
+            return userAddresses.stream()
+                    .filter(addr -> Objects.equals(addr.getGuid(), targetGuid))
+                    .findFirst()
+                    .orElseThrow(() -> new BadRequestException(MessageCd.ADDRESS_NOT_FOUND));
+        }
+        if (userAddresses.isEmpty()) {
+            throw new BadRequestException(MessageCd.MISSING_COMPANY_ADDRESS);
+        }
+
+        return userAddresses.stream()
+                .filter(addr -> user.getPrimaryAddressId() != null && Objects.equals(addr.getId(), user.getPrimaryAddressId()))
+                .findFirst()
+                .or(() -> userAddresses.stream().filter(addr -> Boolean.TRUE.equals(addr.getDefaultAddress())).findFirst())
+                .orElse(userAddresses.get(0));
+    }
+
+    private record ResolvedDocument(DocumentType type, String value) {
     }
 
     @Override

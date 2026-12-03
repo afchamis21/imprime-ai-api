@@ -3,10 +3,12 @@ package org.imprime.ai.api.model.dto;
 import io.swagger.v3.oas.annotations.media.Schema;
 import org.imprime.ai.api.model.Address;
 import org.imprime.ai.api.model.User;
+import org.imprime.ai.api.model.enums.DocumentType;
 import org.imprime.ai.api.model.enums.StatusCd;
 import org.imprime.ai.api.model.enums.UserRole;
 import org.jspecify.annotations.NonNull;
 
+import java.time.LocalDate;
 import java.util.List;
 
 @Schema(description = "Perfil completo do usuário incluindo seus endereços")
@@ -32,7 +34,11 @@ public record FullUserDTO(
         @Schema(description = "Status cadastral do usuário", example = "ACTIVE")
         StatusCd status,
         @Schema(description = "Indica se o e-mail do usuário foi verificado", example = "false")
-        Boolean emailVerified
+        Boolean emailVerified,
+        @Schema(description = "Tipo de documento cadastrado pelo usuário (CPF, RG)", example = "CPF")
+        DocumentType documentType,
+        @Schema(description = "Data de nascimento do usuário (YYYY-MM-DD)", example = "1995-05-15")
+        LocalDate birthDate
 ) {
     public FullUserDTO(
             String userGuid,
@@ -46,7 +52,40 @@ public record FullUserDTO(
             UserRole role,
             StatusCd status
     ) {
-        this(userGuid, firstName, lastName, email, phoneNumber, isMaker, avatarUrl, addresses, role, status, false);
+        this(userGuid, firstName, lastName, email, phoneNumber, isMaker, avatarUrl, addresses, role, status, false, null, null);
+    }
+
+    public FullUserDTO(
+            String userGuid,
+            String firstName,
+            String lastName,
+            String email,
+            String phoneNumber,
+            Boolean isMaker,
+            String avatarUrl,
+            List<AddressDTO> addresses,
+            UserRole role,
+            StatusCd status,
+            Boolean emailVerified
+    ) {
+        this(userGuid, firstName, lastName, email, phoneNumber, isMaker, avatarUrl, addresses, role, status, emailVerified, null, null);
+    }
+
+    public FullUserDTO(
+            String userGuid,
+            String firstName,
+            String lastName,
+            String email,
+            String phoneNumber,
+            Boolean isMaker,
+            String avatarUrl,
+            List<AddressDTO> addresses,
+            UserRole role,
+            StatusCd status,
+            Boolean emailVerified,
+            DocumentType documentType
+    ) {
+        this(userGuid, firstName, lastName, email, phoneNumber, isMaker, avatarUrl, addresses, role, status, emailVerified, documentType, null);
     }
 
     public static FullUserDTO from(@NonNull User user, @NonNull List<Address> addresses) {
@@ -65,7 +104,9 @@ public record FullUserDTO(
                 addresses.stream().map(AddressDTO::from).toList(),
                 resolvedRole,
                 resolvedStatus,
-                user.isEmailVerified()
+                user.isEmailVerified(),
+                user.getDocumentType(),
+                user.getBirthDate()
         );
     }
 }

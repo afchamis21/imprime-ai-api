@@ -11,6 +11,7 @@ public enum FileFormat3D implements CodeAttribute {
     THREE_MF("3MF"),
     OBJ("OBJ"),
     GLB("GLB"),
+    GLTF("GLTF"),
     GCODE("GCODE"),
     SCAD("SCAD");
 

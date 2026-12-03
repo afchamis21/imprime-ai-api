@@ -10,7 +10,6 @@ import org.imprime.ai.api.notification.config.NotificationProperties;
 import org.imprime.ai.api.notification.gateway.EmailGateway;
 import org.imprime.ai.api.notification.gateway.EmailMessage;
 import org.imprime.ai.api.notification.gateway.EmailSendResult;
-import org.imprime.ai.api.notification.gateway.NoOpEmailGateway;
 import org.imprime.ai.api.notification.gateway.NonRetryableEmailException;
 import org.imprime.ai.api.notification.gateway.ResendEmailGateway;
 import org.imprime.ai.api.notification.gateway.RetryableEmailException;
@@ -22,7 +21,10 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.boot.test.context.ConfigDataApplicationContextInitializer;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.context.annotation.ComponentScan;
+import org.springframework.core.env.StandardEnvironment;
 import org.springframework.mail.javamail.JavaMailSender;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -90,30 +92,43 @@ class ResendEmailGatewayTest {
     }
 
     @Test
-    void selectsSmtpOrResendGatewayByMailProviderProperty() {
+    void selectsMailGatewayUsingDevProfileAndMailProvider() {
         ApplicationContextRunner runner = new ApplicationContextRunner()
-                .withUserConfiguration(
-                        GatewayPropertyTestConfig.class,
-                        SmtpEmailGateway.class,
-                        ResendEmailGateway.class,
-                        NoOpEmailGateway.class
-                )
+                .withInitializer(context -> context.getEnvironment().getPropertySources()
+                        .remove(StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME))
+                .withInitializer(new ConfigDataApplicationContextInitializer())
+                .withPropertyValues("spring.profiles.active=dev")
+                .withUserConfiguration(GatewayPropertyTestConfig.class)
                 .withBean(JavaMailSender.class, () -> mock(JavaMailSender.class));
 
-        runner.withPropertyValues("imprime.ai.notification.mail.provider=smtp")
+        runner.run(ctx -> {
+            assertEquals("mailpit", ctx.getBean(NotificationProperties.class).getMail().getProvider());
+            assertEquals(1, ctx.getBeansOfType(EmailGateway.class).size());
+            assertInstanceOf(SmtpEmailGateway.class, ctx.getBean(EmailGateway.class));
+        });
+
+        runner.withPropertyValues("MAIL_PROVIDER=mailpit")
                 .run(ctx -> {
                     assertEquals(1, ctx.getBeansOfType(EmailGateway.class).size());
                     assertInstanceOf(SmtpEmailGateway.class, ctx.getBean(EmailGateway.class));
                 });
 
-        runner.withPropertyValues("imprime.ai.notification.mail.provider=resend")
+        runner.withPropertyValues("MAIL_PROVIDER=smtp")
+                .run(ctx -> {
+                    assertEquals(1, ctx.getBeansOfType(EmailGateway.class).size());
+                    assertInstanceOf(SmtpEmailGateway.class, ctx.getBean(EmailGateway.class));
+                });
+
+        runner.withPropertyValues("MAIL_PROVIDER=resend", "RESEND_API_KEY=re_dev_test")
                 .run(ctx -> {
                     assertEquals(1, ctx.getBeansOfType(EmailGateway.class).size());
                     assertInstanceOf(ResendEmailGateway.class, ctx.getBean(EmailGateway.class));
+                    assertEquals("re_dev_test", ctx.getBean(NotificationProperties.class).getMail().getResendApiKey());
                 });
     }
 
     @EnableConfigurationProperties(NotificationProperties.class)
+    @ComponentScan(basePackageClasses = EmailGateway.class)
     static class GatewayPropertyTestConfig {
     }
 }

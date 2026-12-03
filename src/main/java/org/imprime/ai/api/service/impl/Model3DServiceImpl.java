@@ -181,6 +181,7 @@ public class Model3DServiceImpl implements Model3DService {
             case THREE_MF -> "3mf";
             case OBJ -> "obj";
             case GLB -> "glb";
+            case GLTF -> "gltf";
             case SCAD -> "scad";
             case GCODE -> "gcode";
         };
@@ -192,6 +193,7 @@ public class Model3DServiceImpl implements Model3DService {
         if (lower.endsWith(".3mf")) return "model/3mf";
         if (lower.endsWith(".obj")) return "model/obj";
         if (lower.endsWith(".glb")) return "model/gltf-binary";
+        if (lower.endsWith(".gltf")) return "model/gltf+json";
         if (lower.endsWith(".scad") || lower.endsWith(".gcode")) return "text/plain; charset=utf-8";
 
         if (format != null) {
@@ -200,6 +202,7 @@ public class Model3DServiceImpl implements Model3DService {
                 case THREE_MF -> "model/3mf";
                 case OBJ -> "model/obj";
                 case GLB -> "model/gltf-binary";
+                case GLTF -> "model/gltf+json";
                 case SCAD, GCODE -> "text/plain; charset=utf-8";
             };
         }

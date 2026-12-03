@@ -46,6 +46,18 @@ Após o banco de dados estar rodando e pronto para receber conexões, inicie a a
 1. O **Flyway** será acionado e criará ou atualizará todas as tabelas e esquemas necessários no banco de dados automaticamente de acordo com as *migrations* do projeto.
 2. O servidor web vai iniciar e a API estará pronta para receber requisições.
 
+### Provedor de e-mail em desenvolvimento
+
+No perfil `dev`, defina `MAIL_PROVIDER` no `.env` local ou no ambiente em que a API roda.
+O `.envrc` já carrega o `.env` quando você usa o `direnv`.
+
+| `MAIL_PROVIDER` | Comportamento |
+| --- | --- |
+| `mailpit` (padrão) | Captura os e-mails localmente. Inicie o serviço com `docker compose up -d mailpit` e abra `http://localhost:8025`. |
+| `resend` | Envia pelo Resend. Configure `RESEND_API_KEY` e use um `MAIL_FROM_ADDRESS` de um domínio verificado. [Documentação do Resend](https://resend.com/docs/send-with-java) |
+
+Depois de configurar as credenciais, basta alterar `MAIL_PROVIDER` e reiniciar a API para alternar entre os dois.
+
 ## 📖 Documentação da API (Swagger / OpenAPI)
 
 Com a aplicação em execução, a documentação interativa da API pode ser acessada através do **Swagger UI**:

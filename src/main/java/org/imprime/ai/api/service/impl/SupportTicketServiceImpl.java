@@ -107,6 +107,8 @@ public class SupportTicketServiceImpl implements SupportTicketService {
     @Transactional
     public SupportTicketDetailResponse createTicket(CreateSupportTicketRequest request) {
         User caller = ServiceContext.getUserOrThrow();
+        boolean dispute = Boolean.TRUE.equals(request.isDispute())
+                || SupportTicketCategory.DISPUTE.equals(request.category());
 
         Long orderId = null;
         String resolvedOrderGuid = null;
@@ -120,12 +122,14 @@ public class SupportTicketServiceImpl implements SupportTicketService {
             if (!isBuyer && !isVendor) {
                 throw new ForbiddenException();
             }
+            if (dispute && order.getPaymentProvider() != null) {
+                order = orderRepository.findLockedById(order.getId()).orElseThrow(
+                        () -> new NotFoundException(MessageCd.ORDER_NOT_FOUND));
+            }
             orderId = order.getId();
             resolvedOrderGuid = order.getGuid();
         }
 
-        boolean dispute = Boolean.TRUE.equals(request.isDispute())
-                || SupportTicketCategory.DISPUTE.equals(request.category());
         List<String> attachments = sanitizeAttachments(request.attachments());
 
         SupportTicket ticket = new SupportTicket();
