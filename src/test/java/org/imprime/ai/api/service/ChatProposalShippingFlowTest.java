@@ -107,6 +107,8 @@ class ChatProposalShippingFlowTest {
     private OrderViewAssembler orderViewAssembler;
     @Mock
     private ChatReadStateService chatReadStateService;
+    @Mock
+    private MakerShippingConfigService makerShippingConfigService;
 
     private ChatService chatService;
     private ShippingQuoteService shippingQuoteService;
@@ -148,8 +150,11 @@ class ChatProposalShippingFlowTest {
                 companyRepository,
                 productRepository,
                 userRepository,
-                objectMapper
+                objectMapper,
+                makerShippingConfigService
         );
+        lenient().when(makerShippingConfigService.resolveAllowedServiceIds(any()))
+                .thenReturn(MakerShippingConfigService.DEFAULT_CORREIOS_SERVICE_IDS);
 
         chatRestService = new ChatRestServiceImpl(
                 chatService,
@@ -387,6 +392,11 @@ class ChatProposalShippingFlowTest {
         assertEquals("SEDEX", response.options().get(1).serviceName());
         assertEquals(6, response.options().get(1).totalDeliveryDays());
         assertEquals(new BigDecimal("188.50"), response.options().get(1).totalAmount());
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<Map<String, Object>> calcCaptor = ArgumentCaptor.forClass(Map.class);
+        verify(melhorEnvioClient).post(eq("/api/v2/me/shipment/calculate"), calcCaptor.capture());
+        assertEquals("1,2,17", calcCaptor.getValue().get("services"));
 
         ArgumentCaptor<OrderShippingQuote> quoteCaptor = ArgumentCaptor.forClass(OrderShippingQuote.class);
         verify(shippingQuoteRepository, times(2)).save(quoteCaptor.capture());

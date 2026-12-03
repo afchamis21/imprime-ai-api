@@ -189,3 +189,6 @@ melhor-envio:
   client-secret: ${MELHOR_ENVIO_CLIENT_SECRET:}
   redirect-uri: ${MELHOR_ENVIO_REDIRECT_URI:}
   user-agent: ${MELHOR_ENVIO_USER_AGENT:}
+  catalog-cache-ttl-minutes: ${MELHOR_ENVIO_CATALOG_CACHE_TTL_MINUTES:60}
+  agencies-cache-ttl-minutes: ${MELHOR_ENVIO_AGENCIES_CACHE_TTL_MINUTES:360}
+  max-agency-distance-km: ${MELHOR_ENVIO_MAX_AGENCY_DISTANCE_KM:50}

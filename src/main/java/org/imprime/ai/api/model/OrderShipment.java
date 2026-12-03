@@ -71,4 +71,11 @@ public class OrderShipment extends Auditable {
 
     @Column(name = "LAST_ERROR", columnDefinition = "text")
     private String lastError;
+
+    @Column(name = "AGENCY_ID")
+    private Integer agencyId;
+
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "AGENCY_SNAPSHOT", columnDefinition = "jsonb")
+    private String agencySnapshotJson;
 }

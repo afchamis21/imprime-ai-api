@@ -5,11 +5,13 @@ import com.stripe.model.Account;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.imprime.ai.api.config.CheckoutPolicyProperties;
+import org.imprime.ai.api.http.response.maker.MakerShippingSettingsResponse;
 import org.imprime.ai.api.http.response.maker.SalesReadinessResponse;
 import org.imprime.ai.api.http.response.maker.SalesReadinessResponse.Issue;
 import org.imprime.ai.api.model.Company;
 import org.imprime.ai.api.repo.db.CompanyRepository;
 import org.imprime.ai.api.service.MakerCompanyResolver;
+import org.imprime.ai.api.service.MakerShippingConfigService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.imprime.ai.api.service.payment.CheckoutPricingCalculator.SellerTier;
 import org.springframework.stereotype.Service;
@@ -41,6 +43,8 @@ public class MakerSalesReadinessService {
     private final CheckoutPolicyProperties policy;
     @Autowired
     private MarketplacePayments marketplacePayments;
+    @Autowired(required = false)
+    private MakerShippingConfigService shippingConfigService;
 
     @Transactional
     public SalesReadinessResponse getReadiness() {
@@ -160,6 +164,29 @@ public class MakerSalesReadinessService {
                     List.of(String.valueOf(policy.getBeginnerPixMaxCents()),
                             String.valueOf(status.deliveredOrders()),
                             String.valueOf(policy.getVerifiedMinDeliveredOrders()))));
+        }
+
+        // 4) Configuração de envio (avisos não-bloqueantes)
+        if (shippingConfigService != null && company != null && company.getId() != null) {
+            try {
+                MakerShippingSettingsResponse shipping = shippingConfigService.buildSettingsForCompany(company);
+                if (!shipping.usingDefaultConfig()) {
+                    boolean anyEnabled = shipping.carriers().stream()
+                            .anyMatch(c -> c.enabled() && !c.enabledServiceIds().isEmpty());
+                    if (!anyEnabled) {
+                        issues.add(new Issue("NO_SHIPPING_CARRIER_ENABLED", WARNING, List.of()));
+                    } else {
+                        for (MakerShippingSettingsResponse.MakerCarrierConfigResponse carrier : shipping.carriers()) {
+                            if (carrier.enabled() && carrier.agencyOutOfRegion()) {
+                                issues.add(new Issue("SHIPPING_AGENCY_OUT_OF_REGION", WARNING, List.of(carrier.carrierName())));
+                            }
+                        }
+                    }
+                }
+            } catch (RuntimeException ex) {
+                log.debug("Ignorando erro ao avaliar prontidão de envio para company {}: {}",
+                        company.getId(), ex.getMessage());
+            }
         }
         return issues;
     }

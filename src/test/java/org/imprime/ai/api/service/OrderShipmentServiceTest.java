@@ -1,9 +1,12 @@
 package org.imprime.ai.api.service;
 
+import org.imprime.ai.api.config.MelhorEnvioProperties;
 import org.imprime.ai.api.http.ServiceContext;
+import org.imprime.ai.api.http.request.order.GenerateShipmentRequest;
 import org.imprime.ai.api.http.request.payment.CalculateShippingQuotesRequest;
 import org.imprime.ai.api.http.request.payment.CheckoutItemRequest;
 import org.imprime.ai.api.http.response.order.OrderShipmentResponse;
+import org.imprime.ai.api.http.response.shipping.ShippingAgencyResponse;
 import org.imprime.ai.api.model.Address;
 import org.imprime.ai.api.model.Company;
 import org.imprime.ai.api.model.Order;
@@ -75,7 +78,10 @@ class OrderShipmentServiceTest {
     private ProductRepository productRepository;
     @Mock
     private UserRepository userRepository;
+    @Mock
+    private MakerShippingConfigService makerShippingConfigService;
 
+    private MelhorEnvioCatalogService melhorEnvioCatalogService;
     private ObjectMapper objectMapper;
     private OrderShipmentService orderShipmentService;
     private ShippingQuoteService shippingQuoteService;
@@ -87,13 +93,19 @@ class OrderShipmentServiceTest {
     @BeforeEach
     void setUp() {
         objectMapper = JsonMapper.builder().build();
+        MelhorEnvioProperties props = new MelhorEnvioProperties();
+        melhorEnvioCatalogService = new MelhorEnvioCatalogService(melhorEnvioClient, props);
+        lenient().when(melhorEnvioClient.isConfigured()).thenReturn(true);
+
         orderShipmentService = new OrderShipmentService(
                 melhorEnvioClient,
                 orderRepository,
                 shipmentRepository,
                 orderStatusService,
                 addressRepository,
-                objectMapper
+                objectMapper,
+                makerShippingConfigService,
+                melhorEnvioCatalogService
         );
         shippingQuoteService = new ShippingQuoteService(
                 melhorEnvioClient,
@@ -102,7 +114,8 @@ class OrderShipmentServiceTest {
                 companyRepository,
                 productRepository,
                 userRepository,
-                objectMapper
+                objectMapper,
+                makerShippingConfigService
         );
 
         makerUser = new User();
@@ -194,7 +207,11 @@ class OrderShipmentServiceTest {
         JsonNode cartResp = objectMapper.readTree("{\"id\":\"me-cart-1\",\"price\":\"18.90\"}");
         JsonNode cartDetail = objectMapper.readTree("{\"id\":\"me-cart-1\",\"price\":\"18.90\",\"status\":\"pending\"}");
         JsonNode orderDetail = objectMapper.readTree("{\"id\":\"me-cart-1\",\"status\":\"released\",\"generated_at\":null}");
-        when(melhorEnvioClient.get("/api/v2/me/shipment/agencies?company=2")).thenReturn(objectMapper.readTree("[]"));
+        ShippingAgencyResponse agency = new ShippingAgencyResponse(
+                42, "CO BH 01", "CO-BH-01", "Av Brasil, 100", "Centro",
+                "Belo Horizonte", "MG", "30140071", "3133334444", -19.92, -43.93, 1.2, List.of(3, 4), null);
+        when(makerShippingConfigService.findConfiguredAgency(200L, 2, 4))
+                .thenReturn(Optional.of(new MakerShippingConfigService.ConfiguredAgency(42, agency)));
         when(melhorEnvioClient.post(eq("/api/v2/me/cart"), any())).thenReturn(cartResp);
         when(melhorEnvioClient.get("/api/v2/me/cart/me-cart-1")).thenReturn(cartDetail);
         when(melhorEnvioClient.post(eq("/api/v2/me/shipment/checkout"), any()))
@@ -237,6 +254,9 @@ class OrderShipmentServiceTest {
 
         assertNull(response.packages().get(0).lastError());
         assertEquals("GENERATING", response.packages().get(0).status());
+        assertNotNull(response.dropoffAgency());
+        assertEquals(42, response.dropoffAgency().id());
+        assertEquals(42, sent.get("agency"));
     }
 
     @Test
@@ -344,11 +364,15 @@ class OrderShipmentServiceTest {
 
         assertNull(response.packages().get(0).lastError());
         assertEquals("GENERATING", response.packages().get(0).status());
+        assertNull(response.dropoffAgency());
+        assertFalse(response.requiresAgency());
     }
 
     @Test
     void generateRevertsCartPendingToSelectedOn422AndFormatsMelhorEnvioError() {
         stubOrderReadyForShipment();
+        when(makerShippingConfigService.findConfiguredAgency(200L, 2, 4))
+                .thenReturn(Optional.of(new MakerShippingConfigService.ConfiguredAgency(42, null)));
 
         String errorJson = """
                 {"message":"The given data was invalid.","errors":{"from.document":["CPF invalido"]}}
@@ -374,6 +398,8 @@ class OrderShipmentServiceTest {
     @Test
     void generateRevertsCartPendingToSelectedOnMelhorEnvioCartSave500() {
         stubOrderReadyForShipment();
+        when(makerShippingConfigService.findConfiguredAgency(200L, 2, 4))
+                .thenReturn(Optional.of(new MakerShippingConfigService.ConfiguredAgency(42, null)));
 
         String errorJson = "{\"error\":\"Houve um erro ao salvar o pedido no carrinho.\"}";
         HttpServerErrorException ex = HttpServerErrorException.create(
@@ -396,6 +422,8 @@ class OrderShipmentServiceTest {
     @Test
     void generateKeepsCartPendingOnGeneric500AndTimeout() {
         stubOrderReadyForShipment();
+        when(makerShippingConfigService.findConfiguredAgency(200L, 2, 4))
+                .thenReturn(Optional.of(new MakerShippingConfigService.ConfiguredAgency(42, null)));
 
         HttpServerErrorException generic500 = HttpServerErrorException.create(
                 HttpStatusCode.valueOf(500),
@@ -469,8 +497,13 @@ class OrderShipmentServiceTest {
         stubOrderReadyForShipment();
         when(orderRepository.save(any(Order.class))).thenAnswer(inv -> inv.getArgument(0));
 
-        when(melhorEnvioClient.get(eq("/api/v2/me/shipment/agencies?company=2&country=BR&state=MG&city=Contagem")))
-                .thenReturn(objectMapper.readTree("[{\"id\":99,\"status\":\"unavailable\"},{\"id\":42,\"status\":\"available\"}]"));
+        when(melhorEnvioClient.get(eq("/api/v2/me/shipment/agencies?company=2&country=BR&state=MG")))
+                .thenReturn(objectMapper.readTree("""
+                        [
+                          {"id":99,"name":"INATIVA","status":"unavailable","address":{"city":{"city":"Contagem","state":{"state_abbr":"MG"}}}},
+                          {"id":42,"name":"CO CONTAGEM 01","status":"available","address":{"address":"Av Jose Faria, 3615","district":"Eldorado","postal_code":"32315040","city":{"city":"Contagem","state":{"state_abbr":"MG"}}}}
+                        ]
+                        """));
         when(melhorEnvioClient.post(eq("/api/v2/me/cart"), any()))
                 .thenReturn(objectMapper.readTree("{\"id\":\"me-cart-jadlog\",\"price\":\"18.90\"}"));
         when(melhorEnvioClient.get("/api/v2/me/cart/me-cart-jadlog"))
@@ -490,6 +523,85 @@ class OrderShipmentServiceTest {
         verify(melhorEnvioClient).post(eq("/api/v2/me/cart"), payloadCaptor.capture());
         assertEquals(42, payloadCaptor.getValue().get("agency"));
         assertEquals("GENERATING", response.packages().get(0).status());
+        assertNotNull(response.dropoffAgency());
+        assertEquals(42, response.dropoffAgency().id());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void generateUsesRequestAgencyOverrideAndRejectsMissingNearbyAgencyWithoutNationalFallback() {
+        order.setShippingQuoteSnapshotJson("""
+                {
+                  "quote": { "id": 4, "name": ".Package", "company": { "id": 2, "name": "Jadlog" } },
+                  "cart": {
+                    "from": {
+                      "name": "Lojinha Teste",
+                      "phone": "31988887777",
+                      "document": "12345678909",
+                      "city": "Cidade Sem Jadlog",
+                      "state_abbr": "MG",
+                      "postal_code": "39999000"
+                    },
+                    "to": {
+                      "name": "Gabriel Amorim",
+                      "phone": "31999991111",
+                      "document": "98765432100",
+                      "city": "Belo Horizonte",
+                      "state_abbr": "MG",
+                      "postal_code": "30535510"
+                    },
+                    "products": [
+                      { "name": "Chaveiro", "quantity": 1, "unitary_value": 65.00 }
+                    ],
+                    "volumes": [
+                      { "width": 12, "height": 10, "length": 16, "weight": 0.400 }
+                    ],
+                    "options": {
+                      "non_commercial": true,
+                      "insurance_value": 65.00
+                    }
+                  }
+                }
+                """);
+        stubOrderReadyForShipment();
+        when(melhorEnvioClient.get(eq("/api/v2/me/shipment/agencies?company=2&country=BR&state=MG")))
+                .thenReturn(objectMapper.readTree("""
+                        [
+                          {"id":77,"name":"CO OUTRA CIDADE","status":"available","services":[{"id":4}],"address":{"address":"Rua A, 10","city":{"city":"Outra Cidade","state":{"state_abbr":"MG"}}}}
+                        ]
+                        """));
+
+        // Sem agência próxima e sem configuração: não faz fallback para outra cidade/estado nem chama /me/cart
+        OrderShipmentResponse blocked = orderShipmentService.generate("order-guid-900");
+        verify(melhorEnvioClient, never()).post(eq("/api/v2/me/cart"), any());
+        assertEquals(OrderShipmentStatus.SELECTED.name(), blocked.packages().get(0).status());
+        assertNotNull(blocked.packages().get(0).lastError());
+        assertTrue(blocked.packages().get(0).lastError().contains("Nenhum ponto de postagem"));
+
+        // Com override explícito na requisição: usa a agência escolhida pelo Maker
+        when(orderRepository.save(any(Order.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(melhorEnvioClient.post(eq("/api/v2/me/cart"), any()))
+                .thenReturn(objectMapper.readTree("{\"id\":\"me-cart-override\",\"price\":\"18.90\"}"));
+        when(melhorEnvioClient.get("/api/v2/me/cart/me-cart-override"))
+                .thenReturn(objectMapper.readTree("{\"id\":\"me-cart-override\",\"price\":\"18.90\",\"status\":\"pending\"}"));
+        when(melhorEnvioClient.post(eq("/api/v2/me/shipment/checkout"), any()))
+                .thenReturn(objectMapper.readTree("{\"purchase\":{\"status\":\"paid\"}}"));
+        when(melhorEnvioClient.post(eq("/api/v2/me/shipment/generate"), any()))
+                .thenReturn(objectMapper.readTree("{}"));
+        when(melhorEnvioClient.get("/api/v2/me/orders/me-cart-override"))
+                .thenReturn(objectMapper.readTree("{\"id\":\"me-cart-override\",\"status\":\"released\",\"generated_at\":null}"));
+        when(melhorEnvioClient.post(eq("/api/v2/me/shipment/tracking"), any()))
+                .thenReturn(objectMapper.readTree("{}"));
+
+        OrderShipmentResponse overrideResp = orderShipmentService.generate(
+                "order-guid-900",
+                new GenerateShipmentRequest(77, "MG")
+        );
+        ArgumentCaptor<Map<String, Object>> payloadCaptor = ArgumentCaptor.forClass(Map.class);
+        verify(melhorEnvioClient).post(eq("/api/v2/me/cart"), payloadCaptor.capture());
+        assertEquals(77, payloadCaptor.getValue().get("agency"));
+        assertNotNull(overrideResp.dropoffAgency());
+        assertEquals(77, overrideResp.dropoffAgency().id());
     }
 
     @Test
@@ -1008,6 +1120,7 @@ class OrderShipmentServiceTest {
         when(companyRepository.findById(200L)).thenReturn(Optional.of(company));
         when(addressRepository.findById(60L)).thenReturn(Optional.of(origin));
         when(userRepository.findById(20L)).thenReturn(Optional.of(makerUser));
+        when(makerShippingConfigService.resolveAllowedServiceIds(company)).thenReturn(List.of(2, 4));
         when(melhorEnvioClient.post(eq("/api/v2/me/shipment/calculate"), any()))
                 .thenReturn(objectMapper.readTree("""
                         [
@@ -1129,8 +1242,11 @@ class OrderShipmentServiceTest {
         when(companyRepository.findById(200L)).thenReturn(Optional.of(company));
         when(addressRepository.findById(60L)).thenReturn(Optional.of(origin));
         when(userRepository.findById(20L)).thenReturn(Optional.of(makerUser));
+        when(makerShippingConfigService.resolveAllowedServiceIds(company)).thenReturn(List.of(4));
+        when(makerShippingConfigService.findConfiguredAgency(200L, 2, 4))
+                .thenReturn(Optional.of(new MakerShippingConfigService.ConfiguredAgency(1158, null)));
         when(melhorEnvioClient.post(eq("/api/v2/me/shipment/calculate"), any()))
-                .thenReturn(objectMapper.readTree("[{\"id\":4,\"name\":\".Package\",\"price\":\"18.90\",\"delivery_time\":4,\"company\":{\"name\":\"Jadlog\"}}]"));
+                .thenReturn(objectMapper.readTree("[{\"id\":4,\"name\":\".Package\",\"price\":\"18.90\",\"delivery_time\":4,\"company\":{\"id\":2,\"name\":\"Jadlog\"}}]"));
         when(quoteRepository.save(any(OrderShippingQuote.class))).thenAnswer(inv -> inv.getArgument(0));
 
         CalculateShippingQuotesRequest request = new CalculateShippingQuotesRequest(
@@ -1141,11 +1257,16 @@ class OrderShipmentServiceTest {
 
         shippingQuoteService.calculate(request);
 
+        ArgumentCaptor<Map<String, Object>> calcPayloadCaptor = ArgumentCaptor.forClass(Map.class);
+        verify(melhorEnvioClient).post(eq("/api/v2/me/shipment/calculate"), calcPayloadCaptor.capture());
+        assertEquals("4", calcPayloadCaptor.getValue().get("services"));
+
         ArgumentCaptor<OrderShippingQuote> quoteCaptor = ArgumentCaptor.forClass(OrderShippingQuote.class);
         verify(quoteRepository).save(quoteCaptor.capture());
 
         JsonNode snap = objectMapper.readTree(quoteCaptor.getValue().getSnapshotJson());
         JsonNode cart = snap.path("cart");
+        assertEquals(1158, cart.path("agency").asInt());
         assertTrue(cart.path("options").path("non_commercial").asBoolean());
         assertFalse(cart.path("options").path("reverse").asBoolean());
         assertEquals(0, new BigDecimal("130.00").compareTo(new BigDecimal(cart.path("options").path("insurance_value").asText())));
