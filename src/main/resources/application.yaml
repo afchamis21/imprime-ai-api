@@ -152,6 +152,13 @@ imprime:
       security:
         password-reset-ttl: ${PASSWORD_RESET_TOKEN_TTL:30m}
         email-verification-ttl: ${EMAIL_VERIFICATION_TOKEN_TTL:24h}
+        registration-code-ttl: ${REGISTRATION_EMAIL_CODE_TTL:10m}
+        registration-proof-ttl: ${REGISTRATION_EMAIL_PROOF_TTL:30m}
+        registration-resend-cooldown: ${REGISTRATION_EMAIL_RESEND_COOLDOWN:60s}
+        registration-max-attempts: ${REGISTRATION_EMAIL_MAX_ATTEMPTS:5}
+        registration-max-sends-per-email-per-hour: ${REGISTRATION_EMAIL_MAX_SENDS_PER_HOUR:5}
+        registration-max-sends-per-ip-per-hour: ${REGISTRATION_EMAIL_MAX_SENDS_PER_IP_PER_HOUR:20}
+        registration-retention: ${REGISTRATION_EMAIL_RETENTION:24h}
 
 oci:
   object-storage:

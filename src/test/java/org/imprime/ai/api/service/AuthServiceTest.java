@@ -2,24 +2,34 @@ package org.imprime.ai.api.service;
 
 import com.auth0.jwt.interfaces.DecodedJWT;
 import org.imprime.ai.api.config.AuthConfig;
+import org.imprime.ai.api.http.request.address.RegisterAddressRequest;
 import org.imprime.ai.api.http.request.auth.LoginRequest;
 import org.imprime.ai.api.http.request.auth.RefreshTokenRequest;
+import org.imprime.ai.api.http.request.user.RegisterUserRequest;
 import org.imprime.ai.api.http.response.AuthResponse;
 import org.imprime.ai.api.model.AuthToken;
 import org.imprime.ai.api.model.User;
+import org.imprime.ai.api.model.enums.DocumentType;
+import org.imprime.ai.api.model.enums.MessageCd;
 import org.imprime.ai.api.model.enums.StatusCd;
 import org.imprime.ai.api.model.enums.UserRole;
+import org.imprime.ai.api.model.exception.BadRequestException;
 import org.imprime.ai.api.model.exception.UnauthorizedException;
+import org.imprime.ai.api.notification.event.UserRegisteredNotificationEvent;
+import org.imprime.ai.api.notification.security.RegistrationEmailVerificationService;
 import org.imprime.ai.api.repo.cache.MakerPresenceCache;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -34,6 +44,12 @@ class AuthServiceTest {
     private AuthTokenService authTokenService;
     @Mock
     private BCryptPasswordEncoder passwordEncoder;
+    @Mock
+    private LegalDocumentService legalDocumentService;
+    @Mock
+    private RegistrationEmailVerificationService registrationEmailVerificationService;
+    @Mock
+    private ApplicationEventPublisher eventPublisher;
 
     private MakerPresenceCache makerPresenceCache;
     private AuthService authService;
@@ -51,7 +67,16 @@ class AuthServiceTest {
         authConfig.setRefreshToken(refreshCfg);
 
         makerPresenceCache = new MakerPresenceCache(Duration.ofMinutes(4), 1_000L);
-        authService = new AuthService(authConfig, userService, authTokenService, passwordEncoder, makerPresenceCache, mock(LegalDocumentService.class));
+        authService = new AuthService(
+                authConfig,
+                userService,
+                authTokenService,
+                passwordEncoder,
+                makerPresenceCache,
+                legalDocumentService,
+                registrationEmailVerificationService
+        );
+        ReflectionTestUtils.setField(authService, "eventPublisher", eventPublisher);
     }
 
     @Test
@@ -240,6 +265,95 @@ class AuthServiceTest {
         assertFalse(makerPresenceCache.isOnline(302L));
 
         assertDoesNotThrow(() -> authService.logout(null, null));
+    }
+
+    @Test
+    void registerConsumesEmailVerificationTokenCreatesVerifiedUserAndPublishesWelcomeEvent() throws Exception {
+        RegisterUserRequest request = buildRegisterRequest("proof-token-123");
+        Instant verifiedAt = Instant.parse("2026-12-03T11:55:00Z");
+
+        User createdUser = buildActiveUser(90L, "user-guid-90");
+        createdUser.setRole(UserRole.BUYER);
+        createdUser.setCompanyId(null);
+        createdUser.setEmail("lucas@imprime.ai");
+        createdUser.setEmailVerifiedAt(verifiedAt);
+
+        when(legalDocumentService.requireAcceptableVersion("terms", "v1")).thenReturn(1L);
+        when(legalDocumentService.requireAcceptableVersion("privacy", "v1")).thenReturn(2L);
+        when(registrationEmailVerificationService.consumeVerificationToken("lucas@imprime.ai", "proof-token-123"))
+                .thenReturn(verifiedAt);
+        when(userService.registerUser(request, verifiedAt)).thenReturn(createdUser);
+
+        AuthToken access = new AuthToken();
+        access.setType(AuthToken.TokenType.ACCESS);
+        access.setToken("access-jwt");
+        access.setExpiresAt(Instant.now().plus(Duration.ofMinutes(5)));
+
+        AuthToken refresh = new AuthToken();
+        refresh.setType(AuthToken.TokenType.REFRESH);
+        refresh.setToken("refresh-jwt");
+        refresh.setExpiresAt(Instant.now().plus(Duration.ofHours(2)));
+
+        when(authTokenService.generateToken(createdUser, AuthToken.TokenType.ACCESS)).thenReturn(access);
+        when(authTokenService.generateToken(createdUser, AuthToken.TokenType.REFRESH)).thenReturn(refresh);
+
+        AuthResponse response = authService.register(request);
+
+        assertNotNull(response);
+        assertEquals("access-jwt", response.accessToken().token());
+        assertTrue(Boolean.TRUE.equals(response.user().emailVerified()));
+        verify(legalDocumentService).recordRegistrationAcceptance(90L, 1L, 2L);
+        verify(eventPublisher).publishEvent(new UserRegisteredNotificationEvent(90L));
+    }
+
+    @Test
+    void registerRejectsExpiredOrInvalidEmailVerificationTokenBeforeCreatingUser() throws Exception {
+        RegisterUserRequest request = buildRegisterRequest("expired-proof-token");
+
+        when(legalDocumentService.requireAcceptableVersion("terms", "v1")).thenReturn(1L);
+        when(legalDocumentService.requireAcceptableVersion("privacy", "v1")).thenReturn(2L);
+        when(registrationEmailVerificationService.consumeVerificationToken("lucas@imprime.ai", "expired-proof-token"))
+                .thenThrow(new BadRequestException(MessageCd.REGISTRATION_EMAIL_VERIFICATION_EXPIRED));
+
+        BadRequestException ex = assertThrows(BadRequestException.class, () -> authService.register(request));
+
+        assertEquals(MessageCd.REGISTRATION_EMAIL_VERIFICATION_EXPIRED, ex.getMessageCd());
+        verify(userService, never()).registerUser(any(), any());
+        verify(legalDocumentService, never()).recordRegistrationAcceptance(anyLong(), anyLong(), anyLong());
+        verifyNoInteractions(eventPublisher);
+    }
+
+    private RegisterUserRequest buildRegisterRequest(String emailVerificationToken) {
+        return new RegisterUserRequest(
+                "Lucas",
+                "Amorim",
+                "lucas@imprime.ai",
+                "Senha@123",
+                "Senha@123",
+                DocumentType.CPF,
+                "52998224725",
+                "11987654321",
+                LocalDate.of(1995, 5, 15),
+                new RegisterAddressRequest(
+                        "01310-100",
+                        "Bela Vista",
+                        "São Paulo",
+                        "SP",
+                        "Brasil",
+                        "Av. Paulista, 1106",
+                        null,
+                        -23.56,
+                        -46.65
+                ),
+                false,
+                null,
+                null,
+                true,
+                "v1",
+                true,
+                "v1",
+                emailVerificationToken
+        );
     }
 
     private User buildActiveUser(Long id, String guid) {

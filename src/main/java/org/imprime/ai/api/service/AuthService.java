@@ -20,7 +20,7 @@ import org.imprime.ai.api.model.enums.StatusCd;
 import org.imprime.ai.api.model.exception.UnauthorizedException;
 import org.imprime.ai.api.notification.chat.UserPresenceCache;
 import org.imprime.ai.api.notification.event.UserRegisteredNotificationEvent;
-import org.imprime.ai.api.notification.security.AccountSecurityService;
+import org.imprime.ai.api.notification.security.RegistrationEmailVerificationService;
 import org.imprime.ai.api.repo.cache.MakerPresenceCache;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationEventPublisher;
@@ -44,12 +44,11 @@ public class AuthService {
     private final BCryptPasswordEncoder passwordEncoder;
     private final MakerPresenceCache makerPresenceCache;
     private final LegalDocumentService legalDocuments;
+    private final RegistrationEmailVerificationService registrationEmailVerificationService;
     @Autowired(required = false)
     private UserPresenceCache userPresenceCache;
     @Autowired(required = false)
     private ApplicationEventPublisher eventPublisher;
-    @Autowired(required = false)
-    private AccountSecurityService accountSecurityService;
 
     /**
      * This is meant to simulate a password hash comparison even when an email match isn't found, making it very much
@@ -210,15 +209,17 @@ public class AuthService {
                     || !Boolean.TRUE.equals(request.privacyAcknowledged())) {
                 throw new BadRequestException(MessageCd.LEGAL_ACCEPTANCE_REQUIRED);
             }
+            request.validateOrThrow();
             long terms = legalDocuments.requireAcceptableVersion("terms", request.termsVersion());
             long privacy = legalDocuments.requireAcceptableVersion("privacy", request.privacyVersion());
-            User user = userService.registerUser(request);
+            Instant emailVerifiedAt = registrationEmailVerificationService.consumeVerificationToken(
+                    request.email(),
+                    request.emailVerificationToken()
+            );
+            User user = userService.registerUser(request, emailVerifiedAt);
             legalDocuments.recordRegistrationAcceptance(user.getId(), terms, privacy);
             if (eventPublisher != null) {
                 eventPublisher.publishEvent(new UserRegisteredNotificationEvent(user.getId()));
-            }
-            if (accountSecurityService != null) {
-                accountSecurityService.issueEmailVerificationForUser(user);
             }
             makerPresenceCache.markUserActivity(user);
             if (userPresenceCache != null) {

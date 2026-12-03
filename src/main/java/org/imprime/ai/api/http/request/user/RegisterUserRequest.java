@@ -78,7 +78,10 @@ public record RegisterUserRequest(
         Boolean termsAccepted,
         String termsVersion,
         Boolean privacyAcknowledged,
-        String privacyVersion
+        String privacyVersion,
+        @Schema(description = "Token de uso único obtido após confirmar o código de verificação de e-mail no cadastro", requiredMode = Schema.RequiredMode.REQUIRED)
+        @Required(message = MessageCd.REGISTRATION_EMAIL_VERIFICATION_REQUIRED)
+        String emailVerificationToken
 ) implements ValidatedRequest {
     @Nullable
     public MessageCd getInvalidReason() {
@@ -89,6 +92,10 @@ public record RegisterUserRequest(
             }
         } catch (Exception e) {
             log.error("Error running reflective validations for User Request!", e);
+        }
+
+        if (emailVerificationToken == null || emailVerificationToken.isBlank()) {
+            return MessageCd.REGISTRATION_EMAIL_VERIFICATION_REQUIRED;
         }
 
         if (birthDate == null) {

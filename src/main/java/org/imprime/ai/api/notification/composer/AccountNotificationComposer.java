@@ -13,15 +13,18 @@ import org.imprime.ai.api.notification.messaging.EmailQueueMessage;
 import org.imprime.ai.api.notification.template.NotificationFormatting;
 import org.imprime.ai.api.repo.db.CompanyRepository;
 import org.imprime.ai.api.repo.db.UserRepository;
+import org.imprime.ai.api.util.HashUtil;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -160,6 +163,40 @@ public class AccountNotificationComposer {
                 ));
             }
         };
+    }
+
+    public EmailQueueMessage buildRegistrationOtpEmail(
+            String recipientEmail,
+            String firstName,
+            String rawCode,
+            Duration ttl,
+            Instant now
+    ) {
+        String normalizedEmail = recipientEmail.trim().toLowerCase(Locale.ROOT);
+        String safeFirstName = NotificationFormatting.safeText(firstName, "Usuário");
+        Instant timestamp = now != null ? now : Instant.now();
+        long expiresInMinutes = ttl != null ? Math.max(1L, ttl.toMinutes()) : 10L;
+
+        String subject = "Código de verificação de e-mail — Imprime AÍ";
+        Map<String, Object> vars = new LinkedHashMap<>();
+        vars.put("subject", subject);
+        vars.put("preheader", "Seu código de verificação para criar sua conta na Imprime AÍ é " + rawCode + ".");
+        vars.put("firstName", safeFirstName);
+        vars.put("emailAddress", normalizedEmail);
+        vars.put("otpCode", rawCode);
+        vars.put("expiresInMinutes", expiresInMinutes);
+
+        String emailHashPrefix = HashUtil.sha256(normalizedEmail).substring(0, 12);
+        return new EmailQueueMessage(
+                "reg-otp:" + emailHashPrefix + ":" + timestamp.toEpochMilli(),
+                EmailCategory.SECURITY_ACCOUNT,
+                "account/registration-otp",
+                normalizedEmail,
+                safeFirstName,
+                subject,
+                vars,
+                timestamp
+        );
     }
 
     private static String encodeQueryParam(String value) {
